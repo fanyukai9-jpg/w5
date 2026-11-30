@@ -1170,7 +1170,7 @@ if refresh_mode == "每 15 分鐘更新":
 if refresh_requested:
     load_live.clear()
     load_snapshot.clear()
-    load_history.clear()
+    load_history_month.clear()
 
 last_good = st.session_state.get("_last_good_aqi")
 current = None
