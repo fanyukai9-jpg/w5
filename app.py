@@ -1406,13 +1406,13 @@ with st.sidebar.expander("進階篩選", expanded=False):
         0,
         aqi_max,
         key="aqi_min",
-        help="即時頁立即套用；歷史與進階分析按「搜尋」套用。",
+        help="即時頁立即套用；歷史查詢與分析資料按「搜尋」套用。",
     )
     status_pick = st.multiselect(
         "空氣品質狀態",
         status_opts,
         key="status_filter",
-        help="即時頁立即套用；歷史與進階分析按「搜尋」套用。",
+        help="即時頁立即套用；歷史查詢與分析資料按「搜尋」套用。",
     )
 
 
@@ -1469,7 +1469,7 @@ latest_snapshot = recent_window_data[
 aqi_low, aqi_high = latest_snapshot["aqi"].min(), latest_snapshot["aqi"].max()
 
 tab_map, tab_history, tab_analysis = st.tabs(
-    ["現在與附近", "歷史變化", "進階分析"],
+    ["現在與附近", "歷史查詢", "分析與資料"],
     on_change="rerun",
     key="main_tabs",
 )
@@ -1912,7 +1912,7 @@ with tab_history:
     elif history_query_pending:
         st.caption(
             f"待搜尋：{staged_start:%Y/%m/%d %H:%M} – "
-            f"{staged_end:%Y/%m/%d %H:%M} · 按「搜尋」套用至歷史與進階分析"
+            f"{staged_end:%Y/%m/%d %H:%M} · 按「搜尋」套用至歷史查詢與分析資料"
         )
     else:
         st.caption(
@@ -1921,7 +1921,7 @@ with tab_history:
         )
 
     tab_history_compare, tab_trend, tab_station_time = st.tabs(
-        ["歷史對比", "時間趨勢", "縣市熱圖"],
+        ["區間比較", "時間趨勢", "縣市 AQI 時序熱圖"],
         on_change="rerun",
         key="history_tabs",
     )
@@ -2184,7 +2184,7 @@ with tab_trend:
                 st.area_chart(area_data, stack=False)
 
 
-# ---------- 歷史對比 ----------
+# ---------- 區間比較 ----------
 with tab_history_compare:
     if tab_history.open and tab_history_compare.open:
         show_history_data_warning()
@@ -2394,7 +2394,7 @@ with tab_cmp:
                 st.bar_chart(status_counts, horizontal=(bar_orientation == "橫向"))
 
         with column2:
-            with st.expander("進階分析：污染物與 AQI 關聯", expanded=False):
+            with st.expander("污染物與 AQI 關聯分析", expanded=False):
                 st.caption("用散佈圖探索指標是否一起變動；相關不代表因果。")
                 options = list(metrics)
 
