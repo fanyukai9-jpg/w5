@@ -1534,7 +1534,8 @@ all_counties_selected = set(county_pick) == set(
 )
 if nearby_station_names:
     nearby_county = st.session_state.get("nearby_anchor_county", "附近地區")
-    scope_label = f"你附近 · {nearby_county} · 最近 5 站平均"
+    scope_label = "你附近 · 最近 5 站平均"
+    hero_place_label = nearby_county
     hero_aqi_label = "你附近的 AQI"
     nearest_station = nearby_latest.iloc[0]
     hero_location_detail = (
@@ -1543,14 +1544,16 @@ if nearby_station_names:
     )
 elif location:
     scope_label = "已取得位置 · 暫時沒有可用的附近測站"
+    hero_place_label = "全台"
     hero_aqi_label = "全台平均 AQI"
     hero_location_detail = "目前附近測站缺少座標資料，暫時顯示全台平均。"
 elif all_counties_selected:
     scope_label = (
-        "無法定位 · 目前顯示全台平均"
+        "無法定位"
         if st.session_state.get("nearby_location_error")
-        else "正在自動定位 · 目前顯示全台平均"
+        else "正在自動定位"
     )
+    hero_place_label = "全台"
     hero_aqi_label = "全台平均 AQI"
     hero_location_detail = (
         "正在透過裝置定位你的位置；完成後會自動切換成附近 AQI。"
@@ -1560,7 +1563,10 @@ elif all_counties_selected:
         )
     )
 else:
-    scope_label = f"{len(county_pick)} 個縣市"
+    scope_label = "依所選地區"
+    hero_place_label = (
+        county_pick[0] if len(county_pick) == 1 else f"{len(county_pick)} 個縣市"
+    )
     hero_aqi_label = f"{len(county_pick)} 個縣市平均 AQI"
     hero_location_detail = "選擇全台地區或允許裝置定位，即可查看你附近的空品。"
 highest_station_label = (
@@ -1606,11 +1612,20 @@ with tab_map:
                 display: inline-flex;
                 align-items: center;
                 gap: .55rem;
-                margin: .35rem 0 .45rem;
+                margin: .35rem 0 .15rem;
                 color: rgba(255, 255, 255, .96);
                 font-size: .9rem;
                 font-weight: 650;
                 letter-spacing: .02em;
+              }}
+              .aqi-hero__place {{
+                margin: 0 0 .35rem;
+                color: #fff;
+                font-size: clamp(1.5rem, 3vw, 2rem);
+                font-weight: 760;
+                line-height: 1.1;
+                letter-spacing: .01em;
+                text-shadow: 0 2px 14px rgba(0, 0, 0, .28);
               }}
               .aqi-hero__eyebrow {{
                 display: inline-flex;
@@ -1700,6 +1715,7 @@ with tab_map:
             <section class="aqi-hero">
               <div class="aqi-hero__content">
                 <div class="aqi-hero__scope"><i class="aqi-hero__dot"></i>{escape(scope_label)}</div>
+                <div class="aqi-hero__place">{escape(hero_place_label)}</div>
                 <div class="aqi-hero__reading-label">{escape(hero_aqi_label)}</div>
                 <div class="aqi-hero__reading"><span class="aqi-hero__value">{current_aqi:.0f}</span><span class="aqi-hero__unit">AQI</span><span class="aqi-hero__status">{escape(aqi_category)}</span></div>
                 <p class="aqi-hero__subtitle">{escape(advice(current_aqi))}</p>
