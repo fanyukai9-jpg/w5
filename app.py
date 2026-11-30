@@ -25,6 +25,7 @@ except ImportError:  # 沒有 pydeck 就退回 st.map
 
 API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_432"
 AQI_SNAPSHOT_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/current.json"
+AQI_VIDEO_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/aqi-timeline.mp4"
 AQI_HISTORY_INDEX_URL = (
     "https://api.github.com/repos/fanyukai9-jpg/w5/contents/history?ref=aqi-data"
 )
@@ -361,6 +362,18 @@ def load_snapshot(url: str):
     if fetched.tzinfo is None:
         fetched = fetched.replace(tzinfo=ZoneInfo("Asia/Taipei"))
     return deduplicate_observations(df), fetched.astimezone(ZoneInfo("Asia/Taipei"))
+
+
+@st.cache_data(ttl=300, show_spinner="載入 AQI 時序影片…")
+def load_aqi_video(url: str) -> bytes:
+    """Download the generated AQI MP4 from the rolling GitHub data branch."""
+    try:
+        response = requests.get(url, timeout=(10, 45))
+    except requests.RequestException as error:
+        raise RuntimeError("AQI 時序影片暫時無法連線。") from error
+    if response.status_code != 200 or not response.content:
+        raise RuntimeError(f"AQI 時序影片目前無法取得（HTTP {response.status_code}）。")
+    return response.content
 
 
 @st.cache_data(ttl=900, show_spinner="載入空品歷史快照…")
@@ -1394,161 +1407,65 @@ with tab_map:
                 use_container_width=True,
             )
 
-    map_mode = st.radio(
-        "地圖樣式",
-        ["測站平面圖", "3D AQI 柱狀圖"],
-        horizontal=True,
-        index=1,
-        key="map_mode",
-    )
-    if "map_frame_manual" not in st.session_state:
-        st.session_state["map_frame_manual"] = False
-    selected_map_time = t_sel if t_sel in times else times[-1]
-    if not st.session_state["map_frame_manual"] or "map_timeline_index" not in st.session_state:
-        st.session_state["map_timeline_index"] = times.index(selected_map_time)
-    else:
-        st.session_state["map_timeline_index"] = max(
-            0, min(int(st.session_state["map_timeline_index"]), len(times) - 1)
-        )
-
-    def toggle_map_playback():
-        is_playing = st.session_state.get("map_is_playing", False)
-        if not is_playing and int(st.session_state.get("map_timeline_index", 0)) >= len(times) - 1:
-            st.session_state["map_timeline_index"] = 0
-        st.session_state["map_is_playing"] = not is_playing
-        st.session_state["map_frame_manual"] = True
-        st.rerun(scope="app")
-
-    def change_map_frame(offset):
-        st.session_state["map_is_playing"] = False
-        st.session_state["map_frame_manual"] = True
-        st.session_state["map_timeline_index"] = max(
-            0,
-            min(
-                int(st.session_state.get("map_timeline_index", 0)) + offset,
-                len(times) - 1,
-            ),
-        )
-        st.rerun(scope="app")
-
-    def handle_timeline_change():
-        st.session_state["map_frame_manual"] = True
-        st.session_state["map_is_playing"] = False
-        st.rerun(scope="app")
-
-    playback_speed = st.session_state.get("map_playback_speed", 1.0)
-    fragment_interval = (
-        1 / float(playback_speed)
-        if st.session_state.get("map_is_playing", False)
-        else None
-    )
-
-    map_center = (23.7, 121.0)
-    map_zoom = 6.4
-    highlighted_counties = st.session_state.get("nearby_counties", [])
-    focused_county = st.session_state.get("map_focus_county")
-    if highlighted_counties:
-        map_center, map_zoom = county_view(highlighted_counties)
-    if focused_county:
-        map_center, map_zoom = county_view([focused_county])
-
-    @st.fragment(run_every=fragment_interval)
-    def render_map_playback():
-        if st.session_state.get("map_is_playing", False) and len(times) > 1:
-            current_index = int(st.session_state["map_timeline_index"])
-            if current_index >= len(times) - 1:
-                st.session_state["map_is_playing"] = False
-                st.rerun(scope="app")
-            else:
-                st.session_state["map_timeline_index"] = current_index + 1
-
-        map_scroll_keeper(
-            data={
-                "mode": "restore",
-                "revision": st.session_state.get("map_timeline_index", 0),
-            },
-            key="map_scroll_keeper_restore",
-        )
-
-        player_controls = st.columns([0.85, 0.85, 7, 1.6, 0.85])
-        with player_controls[0]:
-            st.button(
-                "⏸" if st.session_state.get("map_is_playing", False) else "▶",
-                on_click=toggle_map_playback,
-                key="map_playback_toggle",
-                disabled=len(times) < 2,
-                help="暫停" if st.session_state.get("map_is_playing", False) else "播放",
-                use_container_width=True,
-            )
-        with player_controls[1]:
-            st.button(
-                "◀",
-                on_click=change_map_frame,
-                args=(-1,),
-                key="map_previous_frame",
-                disabled=len(times) < 2,
-                help="上一個時間點",
-                use_container_width=True,
-            )
-        with player_controls[2]:
-            map_timeline_index = st.slider(
-                "播放時間軸",
-                min_value=0,
-                max_value=max(0, len(times) - 1),
-                step=1,
-                format="%d",
-                key="map_timeline_index",
-                on_change=handle_timeline_change,
-                label_visibility="collapsed",
-                help="拖曳時間軸，直接跳到任一筆歷史資料。",
-            )
-        with player_controls[3]:
-            st.selectbox(
-                "播放速度",
-                [0.5, 1.0, 2.0, 4.0],
-                format_func=lambda value: f"{value:g}×",
-                key="map_playback_speed",
-                label_visibility="collapsed",
-                on_change=lambda: st.rerun(scope="app"),
-                help="播放速度",
-            )
-        with player_controls[4]:
-            st.button(
-                "▶|",
-                on_click=change_map_frame,
-                args=(1,),
-                key="map_next_frame",
-                disabled=len(times) < 2,
-                help="下一個時間點",
-                use_container_width=True,
-            )
-
-        map_frame_time = times[int(map_timeline_index)]
+    video_tab, interactive_map_tab = st.tabs(["AQI 時序影片", "互動測站地圖"])
+    with video_tab:
         st.caption(
-            f"{map_frame_time:%Y/%m/%d %H:%M}　·　"
-            f"{int(map_timeline_index) + 1} / {len(times)} 個時間點"
+            f"最近 {len(times)} 個資料時間點；影片範圍 {times[0]:%m/%d %H:%M}–"
+            f"{times[-1]:%m/%d %H:%M}。影片由 GitHub Actions 隨 AQI 快照更新。"
         )
+        video_url = f"{AQI_VIDEO_URL}?v={int(fetched.timestamp())}"
+        try:
+            video_bytes = load_aqi_video(video_url)
+        except Exception:
+            st.warning("最新 AQI 影片尚未產生或暫時無法載入；可先使用互動測站地圖。")
+        else:
+            st.video(video_bytes, format="video/mp4")
+            st.download_button(
+                "下載 AQI 時序影片（MP4）",
+                data=video_bytes,
+                file_name=f"taiwan-aqi-{times[-1]:%Y%m%d-%H%M}.mp4",
+                mime="video/mp4",
+                use_container_width=True,
+            )
+
+    with interactive_map_tab:
+        map_mode = st.radio(
+            "地圖樣式",
+            ["測站平面圖", "3D AQI 柱狀圖"],
+            horizontal=True,
+            index=1,
+            key="map_mode",
+        )
+        map_center = (23.7, 121.0)
+        map_zoom = 6.4
+        highlighted_counties = st.session_state.get("nearby_counties", [])
+        focused_county = st.session_state.get("map_focus_county")
+        if highlighted_counties:
+            map_center, map_zoom = county_view(highlighted_counties)
+        if focused_county:
+            map_center, map_zoom = county_view([focused_county])
+        if focused_county:
+            st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
+        st.caption(f"互動地圖顯示時間：{t_sel:%Y/%m/%d %H:%M}")
+        map_scroll_keeper(data={"mode": "restore", "revision": str(t_sel)}, key="map_scroll_keeper_restore")
         map_data = raw[
-            (raw["publishtime"] == map_frame_time)
+            (raw["publishtime"] == t_sel)
             & raw["aqi"].ge(aqi_min)
             & raw["status"].isin(status_pick)
         ]
-
-        if focused_county:
-            st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
-
-        map_slot = st.empty()
         draw_map(
-            map_data, metric, low, high, map_slot,
+            map_data,
+            metric,
+            low,
+            high,
+            st.empty(),
             zoom=map_zoom,
             center=map_center,
             map_mode=map_mode,
             highlighted_counties=highlighted_counties,
             focused_county=focused_county,
-            selectable=not st.session_state.get("map_is_playing", False),
+            selectable=True,
         )
-
-    render_map_playback()
 
 
 # ---------- 趨勢 ----------

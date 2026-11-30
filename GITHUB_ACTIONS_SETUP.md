@@ -1,6 +1,6 @@
 # 每小時更新環境部空品資料
 
-GitHub Actions 每小時抓取一次環境部 AQI 資料，將最新快照放在 `aqi-data` 分支的 `current.json`，並從環境部歷史資料 API 回補最近 24 個整點快照。`history/` 最多保留 48 小時資料。每次更新會以新的分支提交覆蓋舊版分支內容；`main` 分支只保留程式碼與排程設定。
+GitHub Actions 每小時於第 7 分鐘與第 22 分鐘抓取環境部 AQI 資料，將最新快照放在 `aqi-data` 分支的 `current.json`，並回補歷史快照。`history/` 最多保留 48 小時資料。每次執行也會用目前保留的歷史快照重新產生 `aqi-timeline.mp4`；資料與影片放在 `aqi-data` 分支，`main` 分支保留程式碼與排程設定。
 
 ## 設定 API 金鑰
 
@@ -8,10 +8,16 @@ GitHub Actions 每小時抓取一次環境部 AQI 資料，將最新快照放在
 
 ## 執行與資料網址
 
-排程設定為每小時第 7 分鐘與第 22 分鐘各觸發一次，第二次檢查可補上環境部稍晚發布的資料。GitHub Actions 可能因服務負載稍有延遲；快照按環境部資料的實際發布整點歸檔。設定好 `MOENV_API_KEY` 後，請到 **Actions → Update hourly AQI snapshot → Run workflow** 手動執行一次建立初始快照；之後會自動按小時更新。
+排程設定為每小時第 7 分鐘與第 22 分鐘各觸發一次，第二次檢查可補上環境部稍晚發布的資料。GitHub Actions 可能因服務負載稍有延遲；快照按環境部資料的實際發布整點歸檔。設定好 `MOENV_API_KEY` 後，請到 **Actions → Update hourly AQI snapshot → Run workflow** 手動執行一次建立初始快照與影片；之後會隨排程更新。
 
 最新快照網址：
 
 `https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/current.json`
 
-Streamlit 會從此網址讀取最新快照，並快取 15 分鐘。資料更新排程可能因 GitHub 負載延遲；每次執行回補最近 24 個整點資料，最多保留 48 份且移除超過 48 小時的資料。
+Streamlit 會以 GitHub 快照為主，並快取 5 分鐘；若快照缺少台灣當前小時資料，才向環境部即時 API 備援。互動式影片播放器讀取已生成的 MP4，提供播放、暫停、時間軸與下載。
+
+影片網址：
+
+`https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/aqi-timeline.mp4`
+
+每次執行回補近期歷史資料，最多保留 48 個小時的快照並移除較舊資料；MP4 會依目前保留的快照重新生成。
