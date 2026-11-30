@@ -1,0 +1,47 @@
+name: Update hourly AQI snapshot
+
+on:
+  schedule:
+    - cron: "13 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-aqi-snapshot
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Restore rolling data branch
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/aqi-data"
+          if git fetch --no-tags origin aqi-data; then
+            git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/aqi-data"
+          fi
+
+      - name: Fetch and prune AQI snapshots
+        env:
+          MOENV_API_KEY: ${{ secrets.MOENV_API_KEY }}
+        run: python scripts/update_aqi_snapshot.py "$RUNNER_TEMP/aqi-data"
+
+      - name: Publish rolling data branch
+        shell: bash
+        run: |
+          git checkout --orphan aqi-data
+          git rm -rf .
+          cp -a "$RUNNER_TEMP/aqi-data/." .
+          git add current.json history/
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Update hourly AQI snapshot"
+          git push --force origin HEAD:refs/heads/aqi-data

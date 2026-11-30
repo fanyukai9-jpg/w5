@@ -5,12 +5,10 @@
 
 import base64
 import json
-import os
 from html import escape
 from math import asin, cos, log, pi, radians, sin, sqrt, tan
 from pathlib import Path
 from datetime import datetime
-from urllib.parse import quote
 from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
@@ -25,6 +23,7 @@ except ImportError:  # 沒有 pydeck 就退回 st.map
 
 
 API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_488"
+AQI_SNAPSHOT_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/current.json"
 HERO_IMAGE_PATH = Path(__file__).with_name("assets") / "clouds.jpg"
 
 st.set_page_config(
@@ -196,7 +195,7 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-@st.cache_data(ttl=30, show_spinner="向環境部抓取最新資料…")
+@st.cache_data(ttl=3600, show_spinner="向環境部抓取最新資料…")
 def load_live(api_key: str):
     """抓取最近 1000 筆資料，並回傳資料與抓取時間。"""
     params = {
@@ -253,26 +252,26 @@ def load_live(api_key: str):
     return df, datetime.now(ZoneInfo("Asia/Taipei"))
 
 
-@st.cache_data(ttl=900, show_spinner="從 Firebase Storage 載入空品資料…")
-def load_stored(url: str):
-    """從 Firebase Storage 讀取每小時更新的資料快照。"""
+@st.cache_data(ttl=900, show_spinner="載入 GitHub Actions 空品快照…")
+def load_snapshot(url: str):
+    """從公開的 GitHub 資料分支讀取最近一次排程快照。"""
     response = requests.get(url, timeout=15)
     if response.status_code == 404:
-        raise FileNotFoundError("Firebase Storage 尚未建立空品資料快照。")
+        raise FileNotFoundError("GitHub Actions 尚未建立空品資料快照。")
     if response.status_code != 200:
         raise RuntimeError(
-            f"Firebase Storage 回傳 HTTP {response.status_code}，請確認資料檔與讀取規則。"
+            f"GitHub 快照回傳 HTTP {response.status_code}，請確認資料分支。"
         )
 
     try:
         payload = response.json()
     except ValueError as error:
-        raise RuntimeError("Firebase Storage 的資料檔不是有效的 JSON。") from error
+        raise RuntimeError("GitHub 快照不是有效的 JSON。") from error
 
     records = payload.get("records") if isinstance(payload, dict) else None
     fetched_at = payload.get("fetched_at") if isinstance(payload, dict) else None
     if not isinstance(records, list) or not records or not fetched_at:
-        raise RuntimeError("Firebase Storage 的資料檔缺少 records 或 fetched_at。")
+        raise RuntimeError("GitHub 快照缺少 records 或 fetched_at。")
 
     df = clean(pd.DataFrame(records))
     keys = [column for column in ("siteid", "publishtime") if column in df.columns]
@@ -291,20 +290,6 @@ def secret_key() -> str:
         return st.secrets.get("MOENV_API_KEY", "")
     except Exception:
         return ""
-
-
-def firebase_aqi_url() -> str:
-    """組合 Firebase Storage 公開資料檔的下載網址。"""
-    try:
-        bucket = st.secrets.get("FIREBASE_STORAGE_BUCKET", "")
-    except Exception:
-        bucket = ""
-    bucket = bucket or os.getenv("FIREBASE_STORAGE_BUCKET", "")
-    if not bucket:
-        return ""
-    object_path = "aqi/current.json"
-    encoded_path = quote(object_path, safe="")
-    return f"https://firebasestorage.googleapis.com/v0/b/{bucket}/o/{encoded_path}?alt=media"
 
 
 def rgb_for(metric: str, value: float, low: float, high: float):
@@ -784,10 +769,6 @@ def nearest_stations(data: pd.DataFrame, latitude: float, longitude: float):
 # ---------- 側邊欄：資料來源與即時更新 ----------
 st.sidebar.title("🌫️ 空品監測條件")
 api_key = secret_key()
-storage_url = firebase_aqi_url()
-if not storage_url and not api_key:
-    st.error("尚未設定環境部 API 金鑰，請管理者在 Streamlit Cloud 的 Secrets 設定 MOENV_API_KEY。")
-    st.stop()
 
 refresh_mode = st.sidebar.selectbox(
     "資料更新",
@@ -810,21 +791,18 @@ follow_latest = st.sidebar.toggle("自動跟隨最新資料時間", value=True)
 
 if st.sidebar.button("🔄 重新抓取"):
     load_live.clear()
-    load_stored.clear()
+    load_snapshot.clear()
 
 try:
-    if storage_url:
-        try:
-            raw, fetched = load_stored(storage_url)
-            source_note = f"Firebase Storage（台灣時間 {fetched:%H:%M} 抓取）"
-        except FileNotFoundError:
-            if not api_key:
-                raise
-            raw, fetched = load_live(api_key)
-            source_note = f"即時 API（等待 Firebase 首次更新；台灣時間 {fetched:%H:%M} 抓取）"
-    else:
+    try:
+        raw, fetched = load_snapshot(AQI_SNAPSHOT_URL)
+        source_note = f"GitHub Actions 快照（台灣時間 {fetched:%H:%M} 抓取）"
+    except FileNotFoundError:
+        if not api_key:
+            st.error("尚未建立 GitHub 空品快照；請確認 Actions 已設定 MOENV_API_KEY 並成功執行。")
+            st.stop()
         raw, fetched = load_live(api_key)
-        source_note = f"即時 API（台灣時間 {fetched:%H:%M} 抓取）"
+        source_note = f"即時 API（等待 GitHub 首次更新；台灣時間 {fetched:%H:%M} 抓取）"
 except requests.exceptions.Timeout:
     st.error("資料來源連線逾時，無法取得最新資料。請稍後按「重新抓取」。")
     st.stop()
