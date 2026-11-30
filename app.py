@@ -1709,10 +1709,6 @@ with tab_analysis:
 
 # ---------- 地圖 ----------
 with tab_map:
-    st.caption(
-        "地圖顯示全台測站；定位後仍保留全台視野，藍色小點標示你的位置。"
-    )
-
     render_aqi_level_filter()
     map_center = (23.7, 121.0)
     map_zoom = 6.4
@@ -1726,7 +1722,7 @@ with tab_map:
         st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
     st.caption(
         f"顯示時間：{t_sel:%Y/%m/%d %H:%M}。顏色與點大小都代表 AQI；"
-        "藍色小點旁有「你的位置」標籤；可縮放，點縣市聚焦。"
+        "可縮放，點縣市聚焦。"
     )
     render_map_legend()
     map_scroll_keeper(data={"mode": "restore", "revision": str(t_sel)}, key="map_scroll_keeper_restore")
