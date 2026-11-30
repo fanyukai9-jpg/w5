@@ -1258,9 +1258,6 @@ with tab_map:
         )
 
     location = st.session_state.get("nearby_location")
-    st.caption(
-        "僅使用裝置定位，不使用 IP 網路估算。"
-    )
     if location and times:
         latest_sites = raw[raw["publishtime"] == times[-1]]
         nearby_latest = nearest_stations(
