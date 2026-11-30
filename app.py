@@ -254,7 +254,6 @@ MAROON = (126, 0, 35)
 # ---------- 資料 ----------
 def clean(df: pd.DataFrame) -> pd.DataFrame:
     """統一欄位名稱、轉數字與時間格式，並加上區域和測站標籤。"""
-    df = df.copy()
     df.columns = [
         ALIASES.get(str(column).strip().lower(), str(column).strip().lower())
         for column in df.columns
@@ -266,7 +265,7 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
 
     for column in NUMERIC:
         if column in df.columns:
-            df[column] = pd.to_numeric(df[column], errors="coerce")
+            df[column] = pd.to_numeric(df[column], errors="coerce").astype("float32")
 
     if "publishtime" in df.columns:
         df["publishtime"] = pd.to_datetime(
@@ -279,6 +278,17 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
         df["station"] = df["county"] + " " + df["sitename"]
 
     return df
+
+
+def compact_observations(data: pd.DataFrame) -> pd.DataFrame:
+    """Reduce repeated station labels and numeric columns in long history frames."""
+    for column in ("county", "sitename", "station", "region", "status", "pollutant", "siteid"):
+        if column in data.columns:
+            data[column] = data[column].astype("category")
+    for column in NUMERIC:
+        if column in data.columns and data[column].dtype != "float32":
+            data[column] = pd.to_numeric(data[column], errors="coerce").astype("float32")
+    return data
 
 
 @st.cache_data(ttl=300, show_spinner="向環境部抓取最新資料…")
@@ -364,9 +374,9 @@ def load_snapshot(url: str):
     return deduplicate_observations(df), fetched.astimezone(ZoneInfo("Asia/Taipei"))
 
 
-@st.cache_data(ttl=900, show_spinner="載入空品歷史快照…")
+@st.cache_resource(ttl=900, show_spinner="載入空品歷史快照…")
 def load_history(base_url: str):
-    """Load six months of compressed monthly history from GitHub Raw."""
+    """Load compressed month chunks without retaining their raw JSON dictionaries."""
     now = pd.Timestamp.now(tz=ZoneInfo("Asia/Taipei"))
     month_index = now.year * 12 + now.month - 1
     month_names = []
@@ -379,24 +389,39 @@ def load_history(base_url: str):
             response = requests.get(f"{base_url}/{name}.json.gz", timeout=60)
             if response.status_code != 200:
                 return None
-            payload = json.loads(gzip.decompress(response.content))
-            records = payload.get("records") if isinstance(payload, dict) else None
-            return records if isinstance(records, list) else None
-        except (requests.RequestException, OSError, ValueError):
+            return response.content
+        except requests.RequestException:
             return None
 
     with ThreadPoolExecutor(max_workers=7) as executor:
-        month_records = list(executor.map(fetch_month, month_names))
-    failed_months = sum(records is None for records in month_records)
-    records = [record for group in month_records if group for record in group]
-    if not records and failed_months:
+        month_blobs = list(executor.map(fetch_month, month_names))
+    failed_months = sum(blob is None for blob in month_blobs)
+    frames = []
+    for blob in month_blobs:
+        if blob is None:
+            continue
+        try:
+            payload = json.loads(gzip.decompress(blob))
+        except (OSError, ValueError):
+            failed_months += 1
+            continue
+        records = payload.get("records") if isinstance(payload, dict) else None
+        if not isinstance(records, list) or not records:
+            failed_months += 1
+            continue
+        month_frame = clean(pd.DataFrame.from_records(records))
+        frames.append(compact_observations(month_frame))
+        del records, payload, month_frame
+
+    if not frames and failed_months:
         raise RuntimeError(
             f"六個月歷史資料尚未完整發布（{failed_months}/{len(month_names)} 個月份）。"
         )
-    if not records:
+    if not frames:
         return pd.DataFrame(), failed_months, len(month_names)
 
-    df = clean(pd.DataFrame(records))
+    df = compact_observations(pd.concat(frames, ignore_index=True, copy=False))
+    del frames, month_blobs
     cutoff = now.tz_localize(None) - pd.DateOffset(months=6)
     def taipei_naive(value):
         timestamp = pd.Timestamp(value)
@@ -408,7 +433,7 @@ def load_history(base_url: str):
 
     df["publishtime"] = df["publishtime"].map(taipei_naive)
     df = df[df["publishtime"] >= cutoff]
-    return deduplicate_observations(df), failed_months, len(month_names)
+    return compact_observations(deduplicate_observations(df)), failed_months, len(month_names)
 
 
 def deduplicate_observations(data: pd.DataFrame, keep: str = "last") -> pd.DataFrame:
@@ -963,7 +988,7 @@ if current is not None and source_note.startswith("環境部"):
 
 if current is None:
     if last_good:
-        raw = last_good["data"].copy(deep=True)
+        raw = last_good["data"]
         fetched = last_good["fetched"]
         source_note = f"沿用上次成功資料（{last_good['source']}）"
         st.warning(
@@ -1001,7 +1026,9 @@ else:
     else:
         raw = pd.concat([history, current], ignore_index=True)
 
-    raw = validate_observations(deduplicate_observations(raw))
+    raw = compact_observations(
+        validate_observations(deduplicate_observations(raw))
+    )
     if history_warning:
         if last_good:
             st.warning("歷史快照目前無法提供，已沿用本次工作階段的歷史資料。")
@@ -1015,7 +1042,7 @@ else:
             "個月份尚未載入，圖表會顯示目前可用的歷史資料。"
         )
     st.session_state["_last_good_aqi"] = {
-        "data": raw.copy(deep=True),
+        "data": raw,
         "fetched": fetched,
         "source": source_note,
     }
