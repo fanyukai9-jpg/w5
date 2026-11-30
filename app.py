@@ -612,6 +612,37 @@ def render_aqi_level_filter():
     )
 
 
+def render_map_legend():
+    """Explain AQI marker colors, marker sizes, and the current-location dot."""
+    items = []
+    for _, _, _, _, color, range_label, label in AQI_CATEGORIES:
+        items.append(
+            "<span style='display:inline-flex;align-items:center;gap:.35rem;"
+            "padding:.3rem .5rem;border:1px solid rgba(128,128,128,.25);"
+            "border-radius:8px;font-size:.76rem;line-height:1.25'>"
+            f"<i style='width:11px;height:11px;flex:0 0 11px;border-radius:50%;"
+            f"background:{color};border:1px solid rgba(0,0,0,.18)'></i>"
+            f"<span><b>{range_label}</b> {label}</span></span>"
+        )
+    items.append(
+        "<span style='display:inline-flex;align-items:center;gap:.35rem;"
+        "padding:.3rem .5rem;border:1px solid rgba(128,128,128,.25);"
+        "border-radius:8px;font-size:.76rem;line-height:1.25'>"
+        "<i style='width:10px;height:10px;flex:0 0 10px;border-radius:50%;"
+        "background:#1769ff;border:2px solid #fff;"
+        "box-shadow:0 0 0 1px #1769ff'></i><span>你的位置</span></span>"
+    )
+    items.append(
+        "<span style='display:inline-flex;align-items:center;"
+        "padding:.3rem .5rem;font-size:.76rem;line-height:1.25'>"
+        "測站點越大，AQI 數值越高</span>"
+    )
+    st.html(
+        "<div aria-label='地圖圖例' style='display:flex;flex-wrap:wrap;"
+        f"gap:.35rem;margin:.3rem 0 .8rem'>{''.join(items)}</div>"
+    )
+
+
 def draw_map(
     data: pd.DataFrame,
     metric: str,
@@ -1697,6 +1728,7 @@ with tab_map:
         f"顯示時間：{t_sel:%Y/%m/%d %H:%M}。顏色與點大小都代表 AQI；"
         "藍色小點旁有「你的位置」標籤；可縮放，點縣市聚焦。"
     )
+    render_map_legend()
     map_scroll_keeper(data={"mode": "restore", "revision": str(t_sel)}, key="map_scroll_keeper_restore")
     map_counties = set(county_pick)
     map_data = raw[
