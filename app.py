@@ -1207,6 +1207,9 @@ elif set(county_pick) == set(raw["county"].dropna().unique()):
     scope_label = "全台測站"
 else:
     scope_label = f"{len(county_pick)} 個縣市"
+highest_station_label = (
+    "附近最高測站" if st.session_state.get("nearby_anchor_county") else "最高測站"
+)
 st.html(
     f"""
     <style>
@@ -1248,12 +1251,22 @@ st.html(
         box-shadow: 0 0 12px {hero_aqi_color};
       }}
       .aqi-hero h1 {{
+        margin: 0 0 .25rem;
+        color: #fff;
+        font-size: clamp(1.8rem, 3.4vw, 2.65rem);
+        font-weight: 760;
+        line-height: 1.1;
+        letter-spacing: .01em;
+        text-shadow: 0 3px 18px rgba(0, 0, 0, .3);
+      }}
+      .aqi-hero__reading {{
         display: flex;
         align-items: baseline;
         flex-wrap: wrap;
         gap: .75rem;
-        margin: 0;
         color: #fff;
+      }}
+      .aqi-hero__value {{
         font-size: clamp(3.2rem, 7vw, 5.25rem);
         font-weight: 760;
         line-height: 1;
@@ -1303,11 +1316,12 @@ st.html(
     </style>
     <section class="aqi-hero">
       <div class="aqi-hero__content">
-        <div class="aqi-hero__eyebrow"><i class="aqi-hero__dot"></i>{escape(scope_label)}目前空氣品質</div>
-        <h1>{current_aqi:.0f}<span class="aqi-hero__unit">AQI</span><span class="aqi-hero__status">{escape(aqi_category)}</span></h1>
+        <div class="aqi-hero__eyebrow"><i class="aqi-hero__dot"></i>現在與附近 · {escape(scope_label)}</div>
+        <h1>台灣空氣</h1>
+        <div class="aqi-hero__reading"><span class="aqi-hero__value">{current_aqi:.0f}</span><span class="aqi-hero__unit">AQI</span><span class="aqi-hero__status">{escape(aqi_category)}</span></div>
         <p class="aqi-hero__subtitle">{escape(advice(current_aqi))}</p>
         <div class="aqi-hero__summary">
-          <div><small>目前最高測站</small><strong>{escape(str(worst['sitename']))}　AQI {worst['aqi']:.0f}</strong></div>
+          <div><small>{highest_station_label}</small><strong>{escape(str(worst['sitename']))}　AQI {worst['aqi']:.0f}</strong></div>
           <div><small>符合條件測站</small><strong>{len(snap)} / {base[base['publishtime'] == t_sel].shape[0]}{escape(location_scope_note)}</strong></div>
         </div>
         <div class="aqi-hero__meta">{escape(source_note)} · 抓取 {fetched:%Y/%m/%d %H:%M:%S} · 測站資料 {t_sel:%Y/%m/%d %H:%M}</div>
