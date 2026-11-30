@@ -2118,16 +2118,23 @@ with tab_station_time:
                     f"{len(station_order)} 個測站。"
                 )
                 heatmap_data["時間"] = heatmap_data["publishtime"].dt.strftime("%m/%d %H:%M")
-                heatmap_data["測站"] = heatmap_data["station"]
-                heatmap_data["縣市"] = heatmap_data["county"]
-                heatmap_data["AQI"] = heatmap_data["aqi"]
+                heatmap_plot_data = pd.DataFrame(
+                    {
+                        "時間": heatmap_data["時間"].astype(str),
+                        "測站": heatmap_data["station"].astype(str),
+                        "縣市": heatmap_data["county"].astype(str),
+                        "AQI": pd.to_numeric(
+                            heatmap_data["aqi"], errors="coerce"
+                        ).astype("float64"),
+                    }
+                )
 
                 time_order = [
                     value.strftime("%m/%d %H:%M")
                     for value in sorted(heatmap_data["publishtime"].unique())
                 ]
                 heatmap = (
-                    alt.Chart(heatmap_data)
+                    alt.Chart(heatmap_plot_data)
                     .mark_rect(stroke="white", strokeWidth=0.4)
                     .encode(
                         x=alt.X(
