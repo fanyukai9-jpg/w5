@@ -1592,22 +1592,37 @@ with tab_map:
                 position: relative;
                 isolation: isolate;
                 overflow: hidden;
-                min-height: 225px;
+                min-height: 310px;
                 box-sizing: border-box;
-                display: flex;
+                display: grid;
+                grid-template-columns: minmax(230px, .9fr) minmax(280px, 1.25fr) minmax(230px, .9fr);
                 align-items: center;
-                padding: clamp(1.35rem, 3.5vw, 2.5rem);
+                gap: clamp(1.25rem, 3vw, 3rem);
+                padding: clamp(1.4rem, 3.5vw, 2.5rem);
                 border: 1px solid rgba(255, 255, 255, .42);
                 border-radius: 20px;
                 background-image:
-                  linear-gradient(100deg, rgba(8, 25, 44, .91) 0%, rgba(8, 31, 52, .76) 56%, rgba(8, 31, 52, .42) 100%),
+                  linear-gradient(90deg, rgba(7, 24, 42, .9) 0%, rgba(7, 25, 43, .78) 48%, rgba(7, 25, 43, .55) 100%),
                   url('{hero_image_data_uri()}');
                 background-size: cover;
                 background-position: center 54%;
                 box-shadow: 0 12px 30px rgba(17, 39, 61, .16);
                 color: #fff;
               }}
-              .aqi-hero__content {{ width: 100%; max-width: 1040px; }}
+              .aqi-hero__identity {{ min-width: 0; }}
+              .aqi-hero__primary {{
+                min-width: 0;
+                padding-left: clamp(1rem, 2vw, 2rem);
+                border-left: 1px solid rgba(255, 255, 255, .3);
+              }}
+              .aqi-hero__details {{
+                min-width: 0;
+                padding: 1.15rem 1.25rem;
+                border: 1px solid rgba(255, 255, 255, .2);
+                border-radius: 14px;
+                background: rgba(8, 27, 45, .42);
+                backdrop-filter: blur(5px);
+              }}
               .aqi-hero__scope {{
                 display: inline-flex;
                 align-items: center;
@@ -1678,22 +1693,21 @@ with tab_map:
                 text-shadow: none;
               }}
               .aqi-hero__subtitle {{
-                max-width: 650px;
-                margin: .6rem 0 .8rem;
+                max-width: 520px;
+                margin: .7rem 0 0;
                 color: rgba(255, 255, 255, .9);
                 font-size: .98rem;
                 line-height: 1.5;
               }}
               .aqi-hero__location-detail {{
-                margin: -.35rem 0 .8rem;
+                margin: 1.25rem 0 0;
                 color: rgba(255, 255, 255, .92);
                 font-size: .85rem;
                 line-height: 1.45;
               }}
               .aqi-hero__summary {{
-                display: flex;
-                flex-wrap: wrap;
-                gap: 1.5rem;
+                display: grid;
+                gap: 1rem;
               }}
               .aqi-hero__summary div {{ display: grid; gap: .12rem; }}
               .aqi-hero__summary small {{
@@ -1703,23 +1717,55 @@ with tab_map:
               }}
               .aqi-hero__summary strong {{ font-size: .94rem; font-weight: 650; }}
               .aqi-hero__meta {{
-                margin-top: .7rem;
+                margin-top: 1.1rem;
+                padding-top: .8rem;
+                border-top: 1px solid rgba(255, 255, 255, .2);
                 color: rgba(255,255,255,.75);
                 font-size: .72rem;
+                line-height: 1.45;
               }}
-              @media (max-width: 640px) {{
-                .aqi-hero {{ min-height: 0; border-radius: 16px; background-position: 58% center; }}
+              @media (max-width: 900px) {{
+                .aqi-hero {{
+                  grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+                  gap: 1.25rem;
+                  border-radius: 16px;
+                }}
+                .aqi-hero__details {{
+                  grid-column: 1 / -1;
+                  display: grid;
+                  grid-template-columns: 1fr 1fr;
+                  align-items: center;
+                  gap: 1rem;
+                }}
+                .aqi-hero__meta {{ margin: 0; padding: 0 0 0 1rem; border-top: 0; border-left: 1px solid rgba(255,255,255,.2); }}
                 .aqi-hero__summary {{ gap: 1rem; }}
+              }}
+              @media (max-width: 520px) {{
+                .aqi-hero {{
+                  grid-template-columns: 1fr;
+                  gap: 1rem;
+                  min-height: 0;
+                  padding: 1.2rem;
+                  background-position: center;
+                }}
+                .aqi-hero__primary {{ padding: 0; border-left: 0; }}
+                .aqi-hero__details {{ grid-column: auto; display: block; padding: 1rem; }}
+                .aqi-hero__summary {{ grid-template-columns: 1fr 1fr; }}
+                .aqi-hero__meta {{ margin-top: 1rem; padding: .75rem 0 0; border-top: 1px solid rgba(255,255,255,.2); border-left: 0; }}
               }}
             </style>
             <section class="aqi-hero">
-              <div class="aqi-hero__content">
+              <div class="aqi-hero__identity">
                 <div class="aqi-hero__scope"><i class="aqi-hero__dot"></i>{escape(scope_label)}</div>
                 <div class="aqi-hero__place">{escape(hero_place_label)}</div>
+                <p class="aqi-hero__location-detail">{escape(hero_location_detail)}</p>
+              </div>
+              <div class="aqi-hero__primary">
                 <div class="aqi-hero__reading-label">{escape(hero_aqi_label)}</div>
                 <div class="aqi-hero__reading"><span class="aqi-hero__value">{current_aqi:.0f}</span><span class="aqi-hero__unit">AQI</span><span class="aqi-hero__status">{escape(aqi_category)}</span></div>
                 <p class="aqi-hero__subtitle">{escape(advice(current_aqi))}</p>
-                <p class="aqi-hero__location-detail">{escape(hero_location_detail)}</p>
+              </div>
+              <div class="aqi-hero__details">
                 <div class="aqi-hero__summary">
                   <div><small>{highest_station_label}</small><strong>{escape(str(worst['sitename']))}　AQI {worst['aqi']:.0f}</strong></div>
                   <div><small>統計測站</small><strong>{escape(summary_station_count)}</strong></div>
