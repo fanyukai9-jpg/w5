@@ -60,30 +60,53 @@ location_component = st.components.v2.component(
     js="""
     export default function({ parentElement, setStateValue, data }) {
         const button = parentElement.querySelector("#locate");
-        if (data?.located) button.textContent = "📍 已定位｜重新定位附近測站";
+        button.disabled = false;
+        button.textContent = data?.located
+            ? "📍 已定位｜重新定位附近測站"
+            : "📍 定位並顯示附近測站";
+
+        const reportError = (message, code = null) => {
+            setStateValue("error", {message, code});
+            button.disabled = false;
+            button.textContent = "📍 重新定位附近測站";
+        };
+
         button.onclick = () => {
+            if (!window.isSecureContext) {
+                reportError("瀏覽器只允許在 HTTPS 安全連線中使用定位。", 0);
+                return;
+            }
             if (!navigator.geolocation) {
-                setStateValue("error", {message: "此瀏覽器不支援定位功能。"});
+                reportError("此瀏覽器不支援定位功能。", 0);
                 return;
             }
             button.disabled = true;
             button.textContent = "正在取得位置…";
-            navigator.geolocation.getCurrentPosition(
-                ({coords}) => {
-                    setStateValue("location", {
-                        latitude: coords.latitude,
-                        longitude: coords.longitude,
-                        accuracy: coords.accuracy,
-                        requestedAt: Date.now()
-                    });
-                },
-                (error) => {
-                    setStateValue("error", {message: error.message});
-                    button.disabled = false;
-                    button.textContent = "📍 重新定位附近測站";
-                },
-                {enableHighAccuracy: false, timeout: 10000, maximumAge: 300000}
-            );
+            try {
+                navigator.geolocation.getCurrentPosition(
+                    ({coords}) => {
+                        button.disabled = false;
+                        button.textContent = "📍 定位成功｜更新附近測站";
+                        setStateValue("location", {
+                            latitude: coords.latitude,
+                            longitude: coords.longitude,
+                            accuracy: coords.accuracy,
+                            requestedAt: Date.now()
+                        });
+                    },
+                    (error) => {
+                        const messages = {
+                            1: "定位權限遭拒，請在瀏覽器網址列或網站設定中允許此網站使用位置。",
+                            2: "裝置目前無法取得位置，請確認定位服務已開啟後重試。",
+                            3: "取得位置逾時，請稍後再試。",
+                        };
+                        reportError(messages[error.code] || "無法取得位置，請檢查瀏覽器定位設定後重試。", error.code);
+                    },
+                    {enableHighAccuracy: false, timeout: 20000, maximumAge: 300000}
+                );
+            } catch (error) {
+                reportError("瀏覽器無法啟動定位，請檢查網站權限後重試。", 0);
+            }
         };
     }
     """,
@@ -1235,7 +1258,8 @@ with tab_map:
         )
     if st.session_state.get("nearby_location_error"):
         st.warning(
-            "無法取得位置。請確認瀏覽器已允許定位，或繼續使用全台測站地圖。"
+            f"無法取得位置：{st.session_state['nearby_location_error']} "
+            "請確認瀏覽器定位權限或裝置定位服務，或繼續使用全台測站地圖。"
         )
 
     map_mode = st.radio(
