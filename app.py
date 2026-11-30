@@ -61,57 +61,50 @@ location_component = st.components.v2.component(
     js="""
     export default function({ parentElement, setStateValue, data }) {
         const button = parentElement.querySelector("#locate");
-        if (data?.located) button.textContent = "📍 已定位｜重新定位附近測站";
+        button.textContent = data?.located
+            ? "📍 重新用網路位置尋找附近測站"
+            : "📍 用網路位置尋找附近測站";
 
-        const reportError = (error) => {
-            const messages = {
-                1: "定位權限遭拒，請確認瀏覽器允許此網站取得位置。",
-                2: "瀏覽器仍無法取得裝置座標。",
-                3: "瀏覽器未在期限內提供座標；請用 Safari 或 Chrome 直接開啟頁面後重試。",
-            };
-            setStateValue("error", {
-                message: messages[error.code] || error.message || "無法取得位置。",
-                code: error.code,
-            });
-            button.disabled = false;
-            button.textContent = "📍 重新定位附近測站";
-        };
-
-        const savePosition = ({coords}) => {
-            button.disabled = false;
-            button.textContent = "📍 定位成功｜更新附近測站";
-            setStateValue("error", null);
-            setStateValue("location", {
-                latitude: coords.latitude,
-                longitude: coords.longitude,
-                accuracy: coords.accuracy,
-                requestedAt: Date.now()
-            });
-        };
-
-        button.onclick = () => {
-            if (!navigator.geolocation) {
-                reportError({code: 0, message: "此瀏覽器不支援定位功能。"});
-                return;
-            }
+        button.onclick = async () => {
             button.disabled = true;
-            button.textContent = "正在取得位置…";
-            navigator.geolocation.getCurrentPosition(
-                savePosition,
-                (error) => {
-                    if (error.code === 2 || error.code === 3) {
-                        button.textContent = "正在延長時間重新定位…";
-                        navigator.geolocation.getCurrentPosition(
-                            savePosition,
-                            reportError,
-                            {enableHighAccuracy: false, timeout: 30000, maximumAge: 0}
-                        );
-                    } else {
-                        reportError(error);
-                    }
-                },
-                {enableHighAccuracy: false, timeout: 10000, maximumAge: 300000}
-            );
+            button.textContent = "正在查詢網路位置…";
+            const controller = new AbortController();
+            const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+            try {
+                const response = await fetch(
+                    "https://ipwho.is/?fields=success,message,ip,latitude,longitude,city,region,country",
+                    {signal: controller.signal, cache: "no-store"}
+                );
+                const result = await response.json();
+                if (!response.ok || !result.success) {
+                    throw new Error(result.message || `位置 API 回應 HTTP ${response.status}`);
+                }
+                if (!Number.isFinite(result.latitude) || !Number.isFinite(result.longitude)) {
+                    throw new Error("位置 API 沒有回傳有效座標。");
+                }
+                const place = [result.country, result.region, result.city]
+                    .filter(Boolean)
+                    .join("・");
+                setStateValue("error", null);
+                setStateValue("location", {
+                    latitude: result.latitude,
+                    longitude: result.longitude,
+                    accuracy: null,
+                    requestedAt: Date.now(),
+                    source: "ip",
+                    place,
+                });
+                button.textContent = "📍 網路位置已取得｜顯示附近測站";
+            } catch (error) {
+                const message = error.name === "AbortError"
+                    ? "網路位置 API 逾時，請稍後重試。"
+                    : error.message || "無法取得網路位置。";
+                setStateValue("error", {message});
+                button.textContent = "📍 重試網路位置定位";
+            } finally {
+                window.clearTimeout(timeoutId);
+                button.disabled = false;
+            }
         };
     }
     """,
@@ -1198,10 +1191,14 @@ with tab_map:
     if st.session_state.get("nearby_location_error"):
         st.warning(
             f"無法取得位置：{st.session_state['nearby_location_error']} "
-            "請確認瀏覽器定位服務或重試，或繼續使用全台測站地圖。"
+            "請稍後重試，或繼續使用全台測站地圖。"
         )
 
     location = st.session_state.get("nearby_location")
+    st.caption(
+        "使用 ipwho.is 依網路 IP 估算位置，不需瀏覽器定位權限；"
+        "屬近似位置，可能因 VPN 或網路出口而偏差。"
+    )
     if location and times:
         latest_sites = raw[raw["publishtime"] == times[-1]]
         nearby_latest = nearest_stations(
@@ -1213,7 +1210,10 @@ with tab_map:
             st.info("已取得位置，但最新資料中沒有可計算距離的測站座標。")
         else:
             st.subheader("📍 你附近的五個測站")
-            st.caption(f"以最新資料時間 {times[-1]:%m/%d %H:%M} 計算，未受 AQI 篩選影響。")
+            st.caption(
+                f"網路估算位置：{location.get('place') or '未知區域'}；"
+                f"依最新資料時間 {times[-1]:%m/%d %H:%M} 計算，未受 AQI 篩選影響。"
+            )
             nearby_display = nearby_latest.copy()
             nearby_display["距離（公里）"] = nearby_display["距離（公里）"].round(1)
             st.dataframe(
