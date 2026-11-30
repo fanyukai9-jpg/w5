@@ -26,7 +26,6 @@ except ImportError:  # 沒有 pydeck 就退回 st.map
 
 API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_432"
 AQI_SNAPSHOT_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/current.json"
-AQI_VIDEO_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/aqi-timeline.mp4"
 AQI_HISTORY_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/history_monthly"
 HERO_IMAGE_PATH = Path(__file__).with_name("assets") / "clouds.jpg"
 
@@ -363,18 +362,6 @@ def load_snapshot(url: str):
     return deduplicate_observations(df), fetched.astimezone(ZoneInfo("Asia/Taipei"))
 
 
-@st.cache_data(ttl=300, show_spinner="載入 AQI 時序影片…")
-def load_aqi_video(url: str) -> bytes:
-    """Download the generated AQI MP4 from the rolling GitHub data branch."""
-    try:
-        response = requests.get(url, timeout=(10, 45))
-    except requests.RequestException as error:
-        raise RuntimeError("AQI 時序影片暫時無法連線。") from error
-    if response.status_code != 200 or not response.content:
-        raise RuntimeError(f"AQI 時序影片目前無法取得（HTTP {response.status_code}）。")
-    return response.content
-
-
 @st.cache_data(ttl=900, show_spinner="載入空品歷史快照…")
 def load_history(base_url: str):
     """Load six months of compressed monthly history from GitHub Raw."""
@@ -509,7 +496,7 @@ def advice(value: float) -> str:
 
 
 def render_aqi_legend():
-    """Show the shared AQI color scale for the map and history video."""
+    """Show the AQI color scale used on the map."""
     categories = [
         ("#00b050", "0–50", "良好"),
         ("#ffd400", "51–100", "普通"),
@@ -1370,7 +1357,7 @@ with tab_analysis:
 # ---------- 地圖 ----------
 with tab_map:
     st.caption(
-        "先看目前各地測站，再用裝置定位查看附近空品；需要追蹤變化時，可切換到歷史影片。"
+        "先看目前各地測站，再用裝置定位查看附近空品；歷史變化可在「歷史變化」分頁查詢。"
     )
 
     location_result = location_component(
@@ -1432,62 +1419,40 @@ with tab_map:
                 use_container_width=True,
             )
 
-    st.caption("地圖與歷史影片共用 AQI 色階：")
+    st.caption("AQI 色階：")
     render_aqi_legend()
-    interactive_map_tab, video_tab = st.tabs(["現在地圖", "歷史影片"])
-    with video_tab:
-        st.caption(
-            f"播放最近 {len(times)} 個資料時間點；影片範圍 {times[0]:%m/%d %H:%M}–"
-            f"{times[-1]:%m/%d %H:%M}。影片由 GitHub Actions 隨 AQI 快照更新。"
-        )
-        video_url = f"{AQI_VIDEO_URL}?v={int(fetched.timestamp())}"
-        try:
-            video_bytes = load_aqi_video(video_url)
-        except Exception:
-            st.warning("最新 AQI 影片尚未產生或暫時無法載入；可先使用互動測站地圖。")
-        else:
-            st.video(video_bytes, format="video/mp4")
-            st.download_button(
-                "下載 AQI 時序影片（MP4）",
-                data=video_bytes,
-                file_name=f"taiwan-aqi-{times[-1]:%Y%m%d-%H%M}.mp4",
-                mime="video/mp4",
-                use_container_width=True,
-            )
-
-    with interactive_map_tab:
-        map_center = (23.7, 121.0)
-        map_zoom = 6.4
-        highlighted_counties = st.session_state.get("nearby_counties", [])
-        focused_county = st.session_state.get("map_focus_county")
-        if highlighted_counties:
-            map_center, map_zoom = county_view(highlighted_counties)
-        if focused_county:
-            map_center, map_zoom = county_view([focused_county])
-        if focused_county:
-            st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
-        st.caption(
-            f"顯示時間：{t_sel:%Y/%m/%d %H:%M}。顏色與點大小都代表 AQI；"
-            "可拖曳平移、滾輪縮放，點縣市聚焦。"
-        )
-        map_scroll_keeper(data={"mode": "restore", "revision": str(t_sel)}, key="map_scroll_keeper_restore")
-        map_data = raw[
-            (raw["publishtime"] == t_sel)
-            & raw["aqi"].ge(aqi_min)
-            & raw["status"].isin(status_pick)
-        ]
-        draw_map(
-            map_data,
-            "aqi",
-            aqi_low,
-            aqi_high,
-            st.empty(),
-            zoom=map_zoom,
-            center=map_center,
-            highlighted_counties=highlighted_counties,
-            focused_county=focused_county,
-            selectable=True,
-        )
+    map_center = (23.7, 121.0)
+    map_zoom = 6.4
+    highlighted_counties = st.session_state.get("nearby_counties", [])
+    focused_county = st.session_state.get("map_focus_county")
+    if highlighted_counties:
+        map_center, map_zoom = county_view(highlighted_counties)
+    if focused_county:
+        map_center, map_zoom = county_view([focused_county])
+    if focused_county:
+        st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
+    st.caption(
+        f"顯示時間：{t_sel:%Y/%m/%d %H:%M}。顏色與點大小都代表 AQI；"
+        "可拖曳平移、滾輪縮放，點縣市聚焦。"
+    )
+    map_scroll_keeper(data={"mode": "restore", "revision": str(t_sel)}, key="map_scroll_keeper_restore")
+    map_data = raw[
+        (raw["publishtime"] == t_sel)
+        & raw["aqi"].ge(aqi_min)
+        & raw["status"].isin(status_pick)
+    ]
+    draw_map(
+        map_data,
+        "aqi",
+        aqi_low,
+        aqi_high,
+        st.empty(),
+        zoom=map_zoom,
+        center=map_center,
+        highlighted_counties=highlighted_counties,
+        focused_county=focused_county,
+        selectable=True,
+    )
 
 
 # ---------- 趨勢 ----------
