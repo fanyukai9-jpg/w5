@@ -1468,6 +1468,11 @@ latest_snapshot = recent_window_data[
 ]
 aqi_low, aqi_high = latest_snapshot["aqi"].min(), latest_snapshot["aqi"].max()
 
+tab_map, tab_history, tab_analysis = st.tabs(
+    ["現在與附近", "歷史變化", "進階分析"],
+    on_change="rerun",
+    key="main_tabs",
+)
 
 # ---------- 標題與指標 ----------
 if summary_snap.empty:
@@ -1570,238 +1575,240 @@ risk_metric_label = (
 change_metric_label = (
     "附近 AQI 變化" if nearby_station_names else "整體 AQI 變化"
 )
-st.html(
-    f"""
-    <style>
-      .aqi-hero {{
-        position: relative;
-        isolation: isolate;
-        overflow: hidden;
-        min-height: 225px;
-        box-sizing: border-box;
-        display: flex;
-        align-items: center;
-        padding: clamp(1.35rem, 3.5vw, 2.5rem);
-        border: 1px solid rgba(255, 255, 255, .42);
-        border-radius: 20px;
-        background-image:
-          linear-gradient(100deg, rgba(8, 25, 44, .91) 0%, rgba(8, 31, 52, .76) 56%, rgba(8, 31, 52, .42) 100%),
-          url('{hero_image_data_uri()}');
-        background-size: cover;
-        background-position: center 54%;
-        box-shadow: 0 12px 30px rgba(17, 39, 61, .16);
-        color: #fff;
-      }}
-      .aqi-hero__content {{ width: 100%; max-width: 1040px; }}
-      .aqi-hero__scope {{
-        display: inline-flex;
-        align-items: center;
-        gap: .55rem;
-        margin: .35rem 0 .45rem;
-        color: rgba(255, 255, 255, .96);
-        font-size: .9rem;
-        font-weight: 650;
-        letter-spacing: .02em;
-      }}
-      .aqi-hero__eyebrow {{
-        display: inline-flex;
-        align-items: center;
-        gap: .55rem;
-        margin-bottom: .5rem;
-        color: rgba(255, 255, 255, .96);
-        font-size: .85rem;
-        font-weight: 650;
-        letter-spacing: .04em;
-      }}
-      .aqi-hero__dot {{
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        background: {hero_aqi_color};
-        box-shadow: 0 0 12px {hero_aqi_color};
-      }}
-      .aqi-hero h1 {{
-        margin: 0 0 .25rem;
-        color: #fff;
-        font-size: clamp(1.8rem, 3.4vw, 2.65rem);
-        font-weight: 760;
-        line-height: 1.1;
-        letter-spacing: .01em;
-        text-shadow: 0 3px 18px rgba(0, 0, 0, .3);
-      }}
-      .aqi-hero__reading {{
-        display: flex;
-        align-items: baseline;
-        flex-wrap: wrap;
-        gap: .75rem;
-        color: #fff;
-      }}
-      .aqi-hero__reading-label {{
-        margin: .15rem 0 .15rem;
-        color: rgba(255, 255, 255, .9);
-        font-size: .86rem;
-        font-weight: 700;
-        letter-spacing: .02em;
-      }}
-      .aqi-hero__value {{
-        font-size: clamp(3.2rem, 7vw, 5.25rem);
-        font-weight: 760;
-        line-height: 1;
-        letter-spacing: -.035em;
-        text-shadow: 0 3px 18px rgba(0, 0, 0, .3);
-      }}
-      .aqi-hero__unit {{ font-size: 1.15rem; font-weight: 650; letter-spacing: .02em; }}
-      .aqi-hero__status {{
-        padding: .38rem .75rem;
-        border: 1px solid rgba(255,255,255,.5);
-        border-radius: 999px;
-        background: {hero_aqi_color};
-        color: #fff;
-        font-size: .95rem;
-        font-weight: 700;
-        letter-spacing: 0;
-        text-shadow: none;
-      }}
-      .aqi-hero__subtitle {{
-        max-width: 650px;
-        margin: .6rem 0 .8rem;
-        color: rgba(255, 255, 255, .9);
-        font-size: .98rem;
-        line-height: 1.5;
-      }}
-      .aqi-hero__location-detail {{
-        margin: -.35rem 0 .8rem;
-        color: rgba(255, 255, 255, .92);
-        font-size: .85rem;
-        line-height: 1.45;
-      }}
-      .aqi-hero__summary {{
-        display: flex;
-        flex-wrap: wrap;
-        gap: 1.5rem;
-      }}
-      .aqi-hero__summary div {{ display: grid; gap: .12rem; }}
-      .aqi-hero__summary small {{
-        color: rgba(255, 255, 255, .94);
-        font-size: .72rem;
-        opacity: .78;
-      }}
-      .aqi-hero__summary strong {{ font-size: .94rem; font-weight: 650; }}
-      .aqi-hero__meta {{
-        margin-top: .7rem;
-        color: rgba(255,255,255,.75);
-        font-size: .72rem;
-      }}
-      @media (max-width: 640px) {{
-        .aqi-hero {{ min-height: 0; border-radius: 16px; background-position: 58% center; }}
-        .aqi-hero__summary {{ gap: 1rem; }}
-      }}
-    </style>
-    <section class="aqi-hero">
-      <div class="aqi-hero__content">
-        <h1>台灣空氣</h1>
-        <div class="aqi-hero__scope"><i class="aqi-hero__dot"></i>{escape(scope_label)}</div>
-        <div class="aqi-hero__reading-label">{escape(hero_aqi_label)}</div>
-        <div class="aqi-hero__reading"><span class="aqi-hero__value">{current_aqi:.0f}</span><span class="aqi-hero__unit">AQI</span><span class="aqi-hero__status">{escape(aqi_category)}</span></div>
-        <p class="aqi-hero__subtitle">{escape(advice(current_aqi))}</p>
-        <p class="aqi-hero__location-detail">{escape(hero_location_detail)}</p>
-        <div class="aqi-hero__summary">
-          <div><small>{highest_station_label}</small><strong>{escape(str(worst['sitename']))}　AQI {worst['aqi']:.0f}</strong></div>
-          <div><small>統計測站</small><strong>{escape(summary_station_count)}</strong></div>
-        </div>
-        <div class="aqi-hero__meta">{escape(source_note)} · 抓取 {fetched:%Y/%m/%d %H:%M:%S} · 測站資料 {t_sel:%Y/%m/%d %H:%M}</div>
-      </div>
-    </section>
-    """,
-    width="stretch",
-)
+with tab_map:
+    if tab_map.open:
+        st.html(
+            f"""
+            <style>
+              .aqi-hero {{
+                position: relative;
+                isolation: isolate;
+                overflow: hidden;
+                min-height: 225px;
+                box-sizing: border-box;
+                display: flex;
+                align-items: center;
+                padding: clamp(1.35rem, 3.5vw, 2.5rem);
+                border: 1px solid rgba(255, 255, 255, .42);
+                border-radius: 20px;
+                background-image:
+                  linear-gradient(100deg, rgba(8, 25, 44, .91) 0%, rgba(8, 31, 52, .76) 56%, rgba(8, 31, 52, .42) 100%),
+                  url('{hero_image_data_uri()}');
+                background-size: cover;
+                background-position: center 54%;
+                box-shadow: 0 12px 30px rgba(17, 39, 61, .16);
+                color: #fff;
+              }}
+              .aqi-hero__content {{ width: 100%; max-width: 1040px; }}
+              .aqi-hero__scope {{
+                display: inline-flex;
+                align-items: center;
+                gap: .55rem;
+                margin: .35rem 0 .45rem;
+                color: rgba(255, 255, 255, .96);
+                font-size: .9rem;
+                font-weight: 650;
+                letter-spacing: .02em;
+              }}
+              .aqi-hero__eyebrow {{
+                display: inline-flex;
+                align-items: center;
+                gap: .55rem;
+                margin-bottom: .5rem;
+                color: rgba(255, 255, 255, .96);
+                font-size: .85rem;
+                font-weight: 650;
+                letter-spacing: .04em;
+              }}
+              .aqi-hero__dot {{
+                width: 8px;
+                height: 8px;
+                border-radius: 50%;
+                background: {hero_aqi_color};
+                box-shadow: 0 0 12px {hero_aqi_color};
+              }}
+              .aqi-hero h1 {{
+                margin: 0 0 .25rem;
+                color: #fff;
+                font-size: clamp(1.8rem, 3.4vw, 2.65rem);
+                font-weight: 760;
+                line-height: 1.1;
+                letter-spacing: .01em;
+                text-shadow: 0 3px 18px rgba(0, 0, 0, .3);
+              }}
+              .aqi-hero__reading {{
+                display: flex;
+                align-items: baseline;
+                flex-wrap: wrap;
+                gap: .75rem;
+                color: #fff;
+              }}
+              .aqi-hero__reading-label {{
+                margin: .15rem 0 .15rem;
+                color: rgba(255, 255, 255, .9);
+                font-size: .86rem;
+                font-weight: 700;
+                letter-spacing: .02em;
+              }}
+              .aqi-hero__value {{
+                font-size: clamp(3.2rem, 7vw, 5.25rem);
+                font-weight: 760;
+                line-height: 1;
+                letter-spacing: -.035em;
+                text-shadow: 0 3px 18px rgba(0, 0, 0, .3);
+              }}
+              .aqi-hero__unit {{ font-size: 1.15rem; font-weight: 650; letter-spacing: .02em; }}
+              .aqi-hero__status {{
+                padding: .38rem .75rem;
+                border: 1px solid rgba(255,255,255,.5);
+                border-radius: 999px;
+                background: {hero_aqi_color};
+                color: #fff;
+                font-size: .95rem;
+                font-weight: 700;
+                letter-spacing: 0;
+                text-shadow: none;
+              }}
+              .aqi-hero__subtitle {{
+                max-width: 650px;
+                margin: .6rem 0 .8rem;
+                color: rgba(255, 255, 255, .9);
+                font-size: .98rem;
+                line-height: 1.5;
+              }}
+              .aqi-hero__location-detail {{
+                margin: -.35rem 0 .8rem;
+                color: rgba(255, 255, 255, .92);
+                font-size: .85rem;
+                line-height: 1.45;
+              }}
+              .aqi-hero__summary {{
+                display: flex;
+                flex-wrap: wrap;
+                gap: 1.5rem;
+              }}
+              .aqi-hero__summary div {{ display: grid; gap: .12rem; }}
+              .aqi-hero__summary small {{
+                color: rgba(255, 255, 255, .94);
+                font-size: .72rem;
+                opacity: .78;
+              }}
+              .aqi-hero__summary strong {{ font-size: .94rem; font-weight: 650; }}
+              .aqi-hero__meta {{
+                margin-top: .7rem;
+                color: rgba(255,255,255,.75);
+                font-size: .72rem;
+              }}
+              @media (max-width: 640px) {{
+                .aqi-hero {{ min-height: 0; border-radius: 16px; background-position: 58% center; }}
+                .aqi-hero__summary {{ gap: 1rem; }}
+              }}
+            </style>
+            <section class="aqi-hero">
+              <div class="aqi-hero__content">
+                <h1>台灣空氣</h1>
+                <div class="aqi-hero__scope"><i class="aqi-hero__dot"></i>{escape(scope_label)}</div>
+                <div class="aqi-hero__reading-label">{escape(hero_aqi_label)}</div>
+                <div class="aqi-hero__reading"><span class="aqi-hero__value">{current_aqi:.0f}</span><span class="aqi-hero__unit">AQI</span><span class="aqi-hero__status">{escape(aqi_category)}</span></div>
+                <p class="aqi-hero__subtitle">{escape(advice(current_aqi))}</p>
+                <p class="aqi-hero__location-detail">{escape(hero_location_detail)}</p>
+                <div class="aqi-hero__summary">
+                  <div><small>{highest_station_label}</small><strong>{escape(str(worst['sitename']))}　AQI {worst['aqi']:.0f}</strong></div>
+                  <div><small>統計測站</small><strong>{escape(summary_station_count)}</strong></div>
+                </div>
+                <div class="aqi-hero__meta">{escape(source_note)} · 抓取 {fetched:%Y/%m/%d %H:%M:%S} · 測站資料 {t_sel:%Y/%m/%d %H:%M}</div>
+              </div>
+            </section>
+            """,
+            width="stretch",
+        )
 
-location_result = location_component(
-    data={
-        "located": bool(st.session_state.get("nearby_location")),
-        "error": (
-            {"message": st.session_state["nearby_location_error"]}
-            if st.session_state.get("nearby_location_error")
-            else None
-        ),
-    },
-    default={"location": None, "error": None},
-    on_location_change=lambda: None,
-    on_error_change=lambda: None,
-    key="nearby_device_location_component",
-)
-if location_result.location:
-    st.session_state["nearby_location"] = location_result.location
-    st.session_state.pop("nearby_location_error", None)
-if location_result.error:
-    st.session_state["nearby_location_error"] = location_result.error.get(
-        "message", "無法取得定位。"
-    )
+        location_result = location_component(
+            data={
+                "located": bool(st.session_state.get("nearby_location")),
+                "error": (
+                    {"message": st.session_state["nearby_location_error"]}
+                    if st.session_state.get("nearby_location_error")
+                    else None
+                ),
+            },
+            default={"location": None, "error": None},
+            on_location_change=lambda: None,
+            on_error_change=lambda: None,
+            key="nearby_device_location_component",
+        )
+        if location_result.location:
+            st.session_state["nearby_location"] = location_result.location
+            st.session_state.pop("nearby_location_error", None)
+        if location_result.error:
+            st.session_state["nearby_location_error"] = location_result.error.get(
+                "message", "無法取得定位。"
+            )
 
-location = st.session_state.get("nearby_location")
-if location:
-    nearby_latest = nearest_stations(
-        recent_window_data[recent_window_data["publishtime"] == times[-1]],
-        float(location["latitude"]),
-        float(location["longitude"]),
-    ).head(5)
-    if nearby_latest.empty:
-        st.info("已取得裝置位置，但最新資料中沒有可計算距離的測站座標。")
-    else:
-        accuracy = location.get("accuracy")
-        location_note = (
-            f"裝置定位精度約 {accuracy:.0f} 公尺"
-            if accuracy is not None
-            else "使用裝置定位"
-        )
-        st.caption(
-            f"📍 最近的五個測站 · {location_note} · "
-                f"資料時間 {t_sel:%m/%d %H:%M}"
-        )
-        nearby_display = nearby_latest.copy()
-        nearby_display["距離（公里）"] = nearby_display["距離（公里）"].round(1)
-        nearby_display["aqi"] = nearby_display["aqi"].map(
-            lambda value: "無資料" if pd.isna(value) else int(value)
-        )
-        st.dataframe(
-            nearby_display[
-                ["county", "sitename", "距離（公里）", "aqi", "status"]
-            ].rename(
-                columns={
-                    "county": "縣市",
-                    "sitename": "測站",
-                    "aqi": "AQI",
-                    "status": "狀態",
-                }
+        location = st.session_state.get("nearby_location")
+        if location:
+            nearby_latest = nearest_stations(
+                recent_window_data[recent_window_data["publishtime"] == times[-1]],
+                float(location["latitude"]),
+                float(location["longitude"]),
+            ).head(5)
+            if nearby_latest.empty:
+                st.info("已取得裝置位置，但最新資料中沒有可計算距離的測站座標。")
+            else:
+                accuracy = location.get("accuracy")
+                location_note = (
+                    f"裝置定位精度約 {accuracy:.0f} 公尺"
+                    if accuracy is not None
+                    else "使用裝置定位"
+                )
+                st.caption(
+                    f"📍 最近的五個測站 · {location_note} · "
+                        f"資料時間 {t_sel:%m/%d %H:%M}"
+                )
+                nearby_display = nearby_latest.copy()
+                nearby_display["距離（公里）"] = nearby_display["距離（公里）"].round(1)
+                nearby_display["aqi"] = nearby_display["aqi"].map(
+                    lambda value: "無資料" if pd.isna(value) else int(value)
+                )
+                st.dataframe(
+                    nearby_display[
+                        ["county", "sitename", "距離（公里）", "aqi", "status"]
+                    ].rename(
+                        columns={
+                            "county": "縣市",
+                            "sitename": "測站",
+                            "aqi": "AQI",
+                            "status": "狀態",
+                        }
+                    ),
+                    hide_index=True,
+                    use_container_width=True,
+                )
+        k1, k2 = st.columns(2)
+        k1.metric(
+            change_metric_label,
+            "—" if summary_change is None else f"{summary_change:+.1f}",
+            help=(
+                "近期資料尚無可比較的較早測站時段。"
+                if summary_change is None
+                else (
+                    f"與 {change_previous_time:%Y/%m/%d %H:%M} 比較，"
+                    f"採用兩時段都有有效 AQI 的 {change_station_count} 個測站。"
+                )
             ),
-            hide_index=True,
-            use_container_width=True,
         )
-k1, k2 = st.columns(2)
-k1.metric(
-    change_metric_label,
-    "—" if summary_change is None else f"{summary_change:+.1f}",
-    help=(
-        "近期資料尚無可比較的較早測站時段。"
-        if summary_change is None
-        else (
-            f"與 {change_previous_time:%Y/%m/%d %H:%M} 比較，"
-            f"採用兩時段都有有效 AQI 的 {change_station_count} 個測站。"
+        if summary_change is None:
+            k1.caption("尚無可比時段")
+        else:
+            k1.caption(
+                f"對比 {change_previous_time:%m/%d %H:%M} · "
+                f"{change_station_count} 個共同測站"
+            )
+        k2.metric(
+            risk_metric_label,
+            int((summary_snap["aqi"] > 100).sum()),
+            help="目前地區或最近五個測站中，AQI 超過 100 的測站數；不受 AQI 篩選影響。",
         )
-    ),
-)
-if summary_change is None:
-    k1.caption("尚無可比時段")
-else:
-    k1.caption(
-        f"對比 {change_previous_time:%m/%d %H:%M} · "
-        f"{change_station_count} 個共同測站"
-    )
-k2.metric(
-    risk_metric_label,
-    int((summary_snap["aqi"] > 100).sum()),
-    help="目前地區或最近五個測站中，AQI 超過 100 的測站數；不受 AQI 篩選影響。",
-)
 
 
 def apply_history_query():
@@ -1826,11 +1833,6 @@ def apply_history_query():
     st.session_state.pop("history_query_error", None)
 
 
-tab_map, tab_history, tab_analysis = st.tabs(
-    ["現在與附近", "歷史變化", "進階分析"],
-    on_change="rerun",
-    key="main_tabs",
-)
 with tab_history:
     if "history_search_start_date" not in st.session_state:
         st.session_state["history_search_start_date"] = history_start.date()
