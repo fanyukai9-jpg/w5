@@ -280,7 +280,7 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-@st.cache_data(ttl=60, show_spinner="向環境部抓取最新資料…")
+@st.cache_data(ttl=3600, show_spinner="向環境部抓取最新資料…")
 def load_live(api_key: str):
     """抓取最近 1000 筆資料，並回傳資料與抓取時間。"""
     params = {
@@ -910,19 +910,23 @@ def top_n_slider(label: str, total: int, key: str) -> int:
 st.sidebar.title("🌫️ 空品監測條件")
 api_key = secret_key()
 
-if st.session_state.get("refresh_mode") in {"整點更新", "每 15 分鐘更新"}:
-    st.session_state["refresh_mode"] = "每 1 分鐘更新"
+if st.session_state.get("refresh_mode") in {
+    "整點更新",
+    "每 15 分鐘更新",
+    "每 1 分鐘更新",
+}:
+    st.session_state["refresh_mode"] = "每小時更新"
 refresh_mode = st.sidebar.selectbox(
     "資料更新",
-    ["手動更新", "每 1 分鐘更新"],
+    ["手動更新", "每小時更新"],
     index=1,
     key="refresh_mode",
 )
 
-if refresh_mode == "每 1 分鐘更新":
+if refresh_mode == "每小時更新":
     st_autorefresh(
-        interval=60 * 1000,
-        key="aqi_1_minute_refresh",
+        interval=60 * 60 * 1000,
+        key="aqi_hourly_refresh",
     )
 
 follow_latest = st.sidebar.toggle("自動跟隨最新資料時間", value=True)
