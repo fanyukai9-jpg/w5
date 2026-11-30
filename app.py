@@ -1805,12 +1805,11 @@ k2.metric(
 
 
 def apply_history_query():
-    selected_range = st.session_state.get("history_search_date_range", ())
-    if not isinstance(selected_range, (tuple, list)) or len(selected_range) != 2:
-        st.session_state["history_query_error"] = "請選擇完整的開始與結束日期。"
+    start_date = st.session_state.get("history_search_start_date")
+    end_date = st.session_state.get("history_search_end_date")
+    if start_date is None or end_date is None:
+        st.session_state["history_query_error"] = "請選擇開始與結束日期。"
         return
-
-    start_date, end_date = selected_range
     start_time = st.session_state.get("history_search_start_time", time(0, 0))
     end_time = st.session_state.get("history_search_end_time", time(23, 0))
     start_value = pd.Timestamp(datetime.combine(start_date, start_time))
@@ -1839,11 +1838,10 @@ tab_map, tab_history, tab_analysis = st.tabs(
     key="main_tabs",
 )
 with tab_history:
-    if "history_search_date_range" not in st.session_state:
-        st.session_state["history_search_date_range"] = (
-            history_start.date(),
-            history_end.date(),
-        )
+    if "history_search_start_date" not in st.session_state:
+        st.session_state["history_search_start_date"] = history_start.date()
+    if "history_search_end_date" not in st.session_state:
+        st.session_state["history_search_end_date"] = history_end.date()
     if "history_search_start_time" not in st.session_state:
         st.session_state["history_search_start_time"] = history_start.time().replace(
             minute=0, second=0, microsecond=0
@@ -1854,56 +1852,66 @@ with tab_history:
         )
 
     st.markdown("#### 搜尋歷史資料")
-    date_column, start_column, end_column, search_column = st.columns(
-        [1.55, 0.8, 0.8, 0.7], vertical_alignment="bottom"
+    start_group, end_group = st.columns(2, vertical_alignment="bottom")
+    start_date_column, start_time_column = start_group.columns(
+        [1.5, 0.8], vertical_alignment="bottom"
     )
-    date_column.date_input(
-        "日期範圍",
+    end_date_column, end_time_column = end_group.columns(
+        [1.5, 0.8], vertical_alignment="bottom"
+    )
+    start_date_column.date_input(
+        "開始日期",
         min_value=earliest_calendar_date,
         max_value=latest_current_date,
-        key="history_search_date_range",
+        key="history_search_start_date",
     )
     hour_options = [time(hour) for hour in range(24)]
-    start_column.selectbox(
+    start_time_column.selectbox(
         "開始時刻",
         hour_options,
         format_func=lambda value: value.strftime("%H:%M"),
         key="history_search_start_time",
     )
-    end_column.selectbox(
+    end_date_column.date_input(
+        "結束日期",
+        min_value=earliest_calendar_date,
+        max_value=latest_current_date,
+        key="history_search_end_date",
+    )
+    end_time_column.selectbox(
         "結束時刻",
         hour_options,
         format_func=lambda value: value.strftime("%H:%M"),
         key="history_search_end_time",
     )
-    search_column.button(
+    st.button(
         "搜尋",
         use_container_width=True,
         on_click=apply_history_query,
     )
 
-    selected_range = st.session_state.get("history_search_date_range", ())
-    search_time_pending = True
-    if isinstance(selected_range, (tuple, list)) and len(selected_range) == 2:
-        staged_start = pd.Timestamp(
-            datetime.combine(
-                selected_range[0],
-                st.session_state["history_search_start_time"],
-            )
+    staged_start = pd.Timestamp(
+        datetime.combine(
+            st.session_state["history_search_start_date"],
+            st.session_state["history_search_start_time"],
         )
-        staged_end = pd.Timestamp(
-            datetime.combine(
-                selected_range[1],
-                st.session_state["history_search_end_time"],
-            )
+    )
+    staged_end = pd.Timestamp(
+        datetime.combine(
+            st.session_state["history_search_end_date"],
+            st.session_state["history_search_end_time"],
         )
-        search_time_pending = staged_start != history_start or staged_end != history_end
+    )
+    search_time_pending = staged_start != history_start or staged_end != history_end
     history_query_pending = history_filters_pending or search_time_pending
 
     if st.session_state.get("history_query_error"):
         st.error(st.session_state["history_query_error"])
     elif history_query_pending:
-        st.caption("查詢條件已變更；按「搜尋」套用至歷史與進階分析。")
+        st.caption(
+            f"待搜尋：{staged_start:%Y/%m/%d %H:%M} – "
+            f"{staged_end:%Y/%m/%d %H:%M} · 按「搜尋」套用至歷史與進階分析"
+        )
     else:
         st.caption(
             f"已套用：{history_start:%Y/%m/%d %H:%M} – "
