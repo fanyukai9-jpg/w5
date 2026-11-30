@@ -11,7 +11,7 @@ import json
 from html import escape
 from math import asin, ceil, cos, log, pi, radians, sin, sqrt, tan
 from pathlib import Path
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
@@ -1143,53 +1143,6 @@ if refresh_requested:
     load_snapshot.clear()
     load_history.clear()
 
-page_view = st.radio(
-    "查看內容",
-    ["最近", "歷史比對", "進階分析"],
-    horizontal=True,
-    label_visibility="collapsed",
-    key="main_page_view",
-)
-advanced_panel = None
-if page_view == "進階分析":
-    advanced_panel = st.selectbox(
-        "選擇圖表",
-        [
-            "區域排名",
-            "測站趨勢",
-            "多縣市趨勢",
-            "縣市 AQI 時序",
-            "污染物關聯",
-            "單站分析",
-            "資料下載",
-        ],
-        key="advanced_panel",
-    )
-
-history_requested = st.session_state.get("historical_data_requested", False)
-history_panels = {
-    "測站趨勢",
-    "多縣市趨勢",
-    "縣市 AQI 時序",
-    "單站分析",
-}
-load_older_data = page_view == "歷史比對" or (
-    page_view == "進階分析" and advanced_panel in history_panels
-)
-if load_older_data and not history_requested:
-    st.info(
-        "舊資料只在你需要比對或分析時載入。按下方按鈕後，會載入可用的歷史資料。"
-    )
-    button_label = (
-        "載入歷史資料並開始比對"
-        if page_view == "歷史比對"
-        else "載入歷史資料並開啟分析"
-    )
-    if st.button(button_label, key="load_historical_data"):
-        st.session_state["historical_data_requested"] = True
-        st.rerun()
-    st.stop()
-
 last_good = st.session_state.get("_last_good_aqi")
 current = None
 api_error = None
@@ -1225,9 +1178,9 @@ if current is not None and source_note.startswith("環境部"):
 if current is None:
     if last_good:
         previous_data = last_good["data"]
-        most_recent_time = previous_data["publishtime"].max()
+        latest_previous_time = previous_data["publishtime"].max()
         current = previous_data[
-            previous_data["publishtime"] >= most_recent_time - pd.Timedelta(hours=24)
+            previous_data["publishtime"] >= latest_previous_time - pd.Timedelta(hours=24)
         ].copy()
         fetched = last_good["fetched"]
         source_note = f"沿用上次成功資料（{last_good['source']}）"
@@ -1242,6 +1195,37 @@ if current is None:
 current = compact_observations(
     validate_observations(deduplicate_observations(current))
 )
+current_times = sorted(current["publishtime"].dropna().unique())
+if not current_times:
+    st.error("目前資料沒有可用的發布時間，請稍後重新抓取。")
+    st.stop()
+
+latest_current_time = pd.Timestamp(current_times[-1])
+latest_current_date = latest_current_time.date()
+earliest_calendar_date = (latest_current_time - pd.Timedelta(days=180)).date()
+calendar_date_state = st.session_state.get("data_calendar_date", latest_current_date)
+if isinstance(calendar_date_state, datetime):
+    calendar_date_state = calendar_date_state.date()
+elif not isinstance(calendar_date_state, date):
+    calendar_date_state = pd.Timestamp(calendar_date_state).date()
+calendar_date_state = min(
+    latest_current_date,
+    max(earliest_calendar_date, calendar_date_state),
+)
+st.session_state["data_calendar_date"] = calendar_date_state
+selected_date = st.sidebar.date_input(
+    "查詢日期",
+    min_value=earliest_calendar_date,
+    max_value=latest_current_date,
+    key="data_calendar_date",
+    help="選擇日期後，地圖、摘要和圖表都會依該日期篩選。選到較早日期時會載入歷史資料。",
+)
+
+current_earliest_date = pd.Timestamp(current_times[0]).date()
+date_needs_history = selected_date < current_earliest_date
+history_requested = st.session_state.get("historical_data_requested", False)
+load_older_data = date_needs_history or history_requested
+history_available = False
 raw = current
 
 if load_older_data:
@@ -1267,6 +1251,7 @@ if load_older_data:
         history_warning = True
     else:
         raw = pd.concat([history, current], ignore_index=True)
+        history_available = True
 
     raw = compact_observations(
         validate_observations(deduplicate_observations(raw))
@@ -1397,23 +1382,25 @@ selected_counties = st.sidebar.multiselect(
 )
 county_pick = selected_counties or county_opts
 
-if follow_latest:
-    t_sel = times[-1]
-    st.sidebar.caption(f"目前顯示最新資料：{t_sel:%m/%d %H:%M}")
-else:
-    if "data_time_selection" not in st.session_state:
-        st.session_state["data_time_selection"] = times[-1]
-    elif st.session_state["data_time_selection"] not in times:
-        previous_time = pd.Timestamp(st.session_state["data_time_selection"])
-        st.session_state["data_time_selection"] = min(
-            times, key=lambda value: abs(value - previous_time)
-        )
-    t_sel = st.sidebar.select_slider(
-        "時間",
-        options=times,
-        format_func=lambda value: f"{value:%m/%d %H:%M}",
-        key="data_time_selection",
-    )
+date_times = [value for value in times if value.date() == selected_date]
+if not date_times:
+    st.error(f"{selected_date:%Y/%m/%d} 沒有可用的測站資料，請換一天搜尋。")
+    st.stop()
+
+auto_follow_time = follow_latest and selected_date == latest_current_date
+if auto_follow_time:
+    st.session_state["data_time_selection"] = date_times[-1]
+elif st.session_state.get("data_time_selection") not in date_times:
+    st.session_state["data_time_selection"] = date_times[-1]
+t_sel = st.sidebar.selectbox(
+    "當日時刻",
+    options=date_times,
+    format_func=lambda value: f"{value:%H:%M}",
+    key="data_time_selection",
+    disabled=auto_follow_time,
+    help="關閉「自動跟隨最新資料時間」後，可選擇該日其他時刻。",
+)
+st.sidebar.caption(f"已篩選：{selected_date:%Y/%m/%d} · {t_sel:%H:%M}")
 
 aqi_max = max(1, ceil(float(raw["aqi"].max())))
 st.session_state["aqi_min"] = min(
@@ -1448,9 +1435,18 @@ with st.sidebar.expander("進階篩選", expanded=False):
     )
 
 
+def render_history_load_prompt(button_key: str):
+    if not history_available:
+        st.caption("目前只有近期資料；需要比較更早時段時，可載入歷史資料。")
+        if st.button("載入歷史資料", key=button_key):
+            st.session_state["historical_data_requested"] = True
+            st.rerun()
+
+
 base = raw[raw["county"].isin(county_pick)]
-keep = base["aqi"].ge(aqi_min) & base["status"].isin(status_pick)
-filtered = base[keep]
+date_base = base[base["publishtime"].dt.date == selected_date]
+keep = date_base["aqi"].ge(aqi_min) & date_base["status"].isin(status_pick)
+filtered = date_base[keep]
 snap = filtered[filtered["publishtime"] == t_sel]
 
 # Keep the first-page summary independent from visual AQI/status filters.
@@ -1459,7 +1455,7 @@ nearby_station_names = set()
 nearby_latest = pd.DataFrame()
 if location:
     nearby_latest = nearest_stations(
-        raw[raw["publishtime"] == times[-1]],
+        raw[raw["publishtime"] == t_sel],
         float(location["latitude"]),
         float(location["longitude"]),
     ).head(5)
@@ -1544,231 +1540,243 @@ risk_metric_label = (
 change_metric_label = (
     "附近 AQI 變化" if nearby_station_names else "整體 AQI 變化"
 )
-if page_view == "最近":
-    st.html(
-        f"""
-        <style>
-          .aqi-hero {{
-            position: relative;
-            isolation: isolate;
-            overflow: hidden;
-            min-height: 225px;
-            box-sizing: border-box;
-            display: flex;
-            align-items: center;
-            padding: clamp(1.35rem, 3.5vw, 2.5rem);
-            border: 1px solid rgba(255, 255, 255, .42);
-            border-radius: 20px;
-            background-image:
-              linear-gradient(100deg, rgba(8, 25, 44, .91) 0%, rgba(8, 31, 52, .76) 56%, rgba(8, 31, 52, .42) 100%),
-              url('{hero_image_data_uri()}');
-            background-size: cover;
-            background-position: center 54%;
-            box-shadow: 0 12px 30px rgba(17, 39, 61, .16);
-            color: #fff;
-          }}
-          .aqi-hero__content {{ width: 100%; max-width: 1040px; }}
-          .aqi-hero__scope {{
-            display: inline-flex;
-            align-items: center;
-            gap: .55rem;
-            margin: .35rem 0 .45rem;
-            color: rgba(255, 255, 255, .96);
-            font-size: .9rem;
-            font-weight: 650;
-            letter-spacing: .02em;
-          }}
-          .aqi-hero__eyebrow {{
-            display: inline-flex;
-            align-items: center;
-            gap: .55rem;
-            margin-bottom: .5rem;
-            color: rgba(255, 255, 255, .96);
-            font-size: .85rem;
-            font-weight: 650;
-            letter-spacing: .04em;
-          }}
-          .aqi-hero__dot {{
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: {hero_aqi_color};
-            box-shadow: 0 0 12px {hero_aqi_color};
-          }}
-          .aqi-hero h1 {{
-            margin: 0 0 .25rem;
-            color: #fff;
-            font-size: clamp(1.8rem, 3.4vw, 2.65rem);
-            font-weight: 760;
-            line-height: 1.1;
-            letter-spacing: .01em;
-            text-shadow: 0 3px 18px rgba(0, 0, 0, .3);
-          }}
-          .aqi-hero__reading {{
-            display: flex;
-            align-items: baseline;
-            flex-wrap: wrap;
-            gap: .75rem;
-            color: #fff;
-          }}
-          .aqi-hero__reading-label {{
-            margin: .15rem 0 .15rem;
-            color: rgba(255, 255, 255, .9);
-            font-size: .86rem;
-            font-weight: 700;
-            letter-spacing: .02em;
-          }}
-          .aqi-hero__value {{
-            font-size: clamp(3.2rem, 7vw, 5.25rem);
-            font-weight: 760;
-            line-height: 1;
-            letter-spacing: -.035em;
-            text-shadow: 0 3px 18px rgba(0, 0, 0, .3);
-          }}
-          .aqi-hero__unit {{ font-size: 1.15rem; font-weight: 650; letter-spacing: .02em; }}
-          .aqi-hero__status {{
-            padding: .38rem .75rem;
-            border: 1px solid rgba(255,255,255,.5);
-            border-radius: 999px;
-            background: {hero_aqi_color};
-            color: #fff;
-            font-size: .95rem;
-            font-weight: 700;
-            letter-spacing: 0;
-            text-shadow: none;
-          }}
-          .aqi-hero__subtitle {{
-            max-width: 650px;
-            margin: .6rem 0 .8rem;
-            color: rgba(255, 255, 255, .9);
-            font-size: .98rem;
-            line-height: 1.5;
-          }}
-          .aqi-hero__location-detail {{
-            margin: -.35rem 0 .8rem;
-            color: rgba(255, 255, 255, .92);
-            font-size: .85rem;
-            line-height: 1.45;
-          }}
-          .aqi-hero__summary {{
-            display: flex;
-            flex-wrap: wrap;
-            gap: 1.5rem;
-          }}
-          .aqi-hero__summary div {{ display: grid; gap: .12rem; }}
-          .aqi-hero__summary small {{
-            color: rgba(255, 255, 255, .94);
-            font-size: .72rem;
-            opacity: .78;
-          }}
-          .aqi-hero__summary strong {{ font-size: .94rem; font-weight: 650; }}
-          .aqi-hero__meta {{
-            margin-top: .7rem;
-            color: rgba(255,255,255,.75);
-            font-size: .72rem;
-          }}
-          @media (max-width: 640px) {{
-            .aqi-hero {{ min-height: 0; border-radius: 16px; background-position: 58% center; }}
-            .aqi-hero__summary {{ gap: 1rem; }}
-          }}
-        </style>
-        <section class="aqi-hero">
-          <div class="aqi-hero__content">
-            <h1>台灣空氣</h1>
-            <div class="aqi-hero__scope"><i class="aqi-hero__dot"></i>{escape(scope_label)}</div>
-            <div class="aqi-hero__reading-label">{escape(hero_aqi_label)}</div>
-            <div class="aqi-hero__reading"><span class="aqi-hero__value">{current_aqi:.0f}</span><span class="aqi-hero__unit">AQI</span><span class="aqi-hero__status">{escape(aqi_category)}</span></div>
-            <p class="aqi-hero__subtitle">{escape(advice(current_aqi))}</p>
-            <p class="aqi-hero__location-detail">{escape(hero_location_detail)}</p>
-            <div class="aqi-hero__summary">
-              <div><small>{highest_station_label}</small><strong>{escape(str(worst['sitename']))}　AQI {worst['aqi']:.0f}</strong></div>
-              <div><small>統計測站</small><strong>{escape(summary_station_count)}</strong></div>
-            </div>
-            <div class="aqi-hero__meta">{escape(source_note)} · 抓取 {fetched:%Y/%m/%d %H:%M:%S} · 測站資料 {t_sel:%Y/%m/%d %H:%M}</div>
-          </div>
-        </section>
-        """,
-        width="stretch",
+st.html(
+    f"""
+    <style>
+      .aqi-hero {{
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        min-height: 225px;
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+        padding: clamp(1.35rem, 3.5vw, 2.5rem);
+        border: 1px solid rgba(255, 255, 255, .42);
+        border-radius: 20px;
+        background-image:
+          linear-gradient(100deg, rgba(8, 25, 44, .91) 0%, rgba(8, 31, 52, .76) 56%, rgba(8, 31, 52, .42) 100%),
+          url('{hero_image_data_uri()}');
+        background-size: cover;
+        background-position: center 54%;
+        box-shadow: 0 12px 30px rgba(17, 39, 61, .16);
+        color: #fff;
+      }}
+      .aqi-hero__content {{ width: 100%; max-width: 1040px; }}
+      .aqi-hero__scope {{
+        display: inline-flex;
+        align-items: center;
+        gap: .55rem;
+        margin: .35rem 0 .45rem;
+        color: rgba(255, 255, 255, .96);
+        font-size: .9rem;
+        font-weight: 650;
+        letter-spacing: .02em;
+      }}
+      .aqi-hero__eyebrow {{
+        display: inline-flex;
+        align-items: center;
+        gap: .55rem;
+        margin-bottom: .5rem;
+        color: rgba(255, 255, 255, .96);
+        font-size: .85rem;
+        font-weight: 650;
+        letter-spacing: .04em;
+      }}
+      .aqi-hero__dot {{
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: {hero_aqi_color};
+        box-shadow: 0 0 12px {hero_aqi_color};
+      }}
+      .aqi-hero h1 {{
+        margin: 0 0 .25rem;
+        color: #fff;
+        font-size: clamp(1.8rem, 3.4vw, 2.65rem);
+        font-weight: 760;
+        line-height: 1.1;
+        letter-spacing: .01em;
+        text-shadow: 0 3px 18px rgba(0, 0, 0, .3);
+      }}
+      .aqi-hero__reading {{
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: .75rem;
+        color: #fff;
+      }}
+      .aqi-hero__reading-label {{
+        margin: .15rem 0 .15rem;
+        color: rgba(255, 255, 255, .9);
+        font-size: .86rem;
+        font-weight: 700;
+        letter-spacing: .02em;
+      }}
+      .aqi-hero__value {{
+        font-size: clamp(3.2rem, 7vw, 5.25rem);
+        font-weight: 760;
+        line-height: 1;
+        letter-spacing: -.035em;
+        text-shadow: 0 3px 18px rgba(0, 0, 0, .3);
+      }}
+      .aqi-hero__unit {{ font-size: 1.15rem; font-weight: 650; letter-spacing: .02em; }}
+      .aqi-hero__status {{
+        padding: .38rem .75rem;
+        border: 1px solid rgba(255,255,255,.5);
+        border-radius: 999px;
+        background: {hero_aqi_color};
+        color: #fff;
+        font-size: .95rem;
+        font-weight: 700;
+        letter-spacing: 0;
+        text-shadow: none;
+      }}
+      .aqi-hero__subtitle {{
+        max-width: 650px;
+        margin: .6rem 0 .8rem;
+        color: rgba(255, 255, 255, .9);
+        font-size: .98rem;
+        line-height: 1.5;
+      }}
+      .aqi-hero__location-detail {{
+        margin: -.35rem 0 .8rem;
+        color: rgba(255, 255, 255, .92);
+        font-size: .85rem;
+        line-height: 1.45;
+      }}
+      .aqi-hero__summary {{
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1.5rem;
+      }}
+      .aqi-hero__summary div {{ display: grid; gap: .12rem; }}
+      .aqi-hero__summary small {{
+        color: rgba(255, 255, 255, .94);
+        font-size: .72rem;
+        opacity: .78;
+      }}
+      .aqi-hero__summary strong {{ font-size: .94rem; font-weight: 650; }}
+      .aqi-hero__meta {{
+        margin-top: .7rem;
+        color: rgba(255,255,255,.75);
+        font-size: .72rem;
+      }}
+      @media (max-width: 640px) {{
+        .aqi-hero {{ min-height: 0; border-radius: 16px; background-position: 58% center; }}
+        .aqi-hero__summary {{ gap: 1rem; }}
+      }}
+    </style>
+    <section class="aqi-hero">
+      <div class="aqi-hero__content">
+        <h1>台灣空氣</h1>
+        <div class="aqi-hero__scope"><i class="aqi-hero__dot"></i>{escape(scope_label)}</div>
+        <div class="aqi-hero__reading-label">{escape(hero_aqi_label)}</div>
+        <div class="aqi-hero__reading"><span class="aqi-hero__value">{current_aqi:.0f}</span><span class="aqi-hero__unit">AQI</span><span class="aqi-hero__status">{escape(aqi_category)}</span></div>
+        <p class="aqi-hero__subtitle">{escape(advice(current_aqi))}</p>
+        <p class="aqi-hero__location-detail">{escape(hero_location_detail)}</p>
+        <div class="aqi-hero__summary">
+          <div><small>{highest_station_label}</small><strong>{escape(str(worst['sitename']))}　AQI {worst['aqi']:.0f}</strong></div>
+          <div><small>統計測站</small><strong>{escape(summary_station_count)}</strong></div>
+        </div>
+        <div class="aqi-hero__meta">{escape(source_note)} · 抓取 {fetched:%Y/%m/%d %H:%M:%S} · 測站資料 {t_sel:%Y/%m/%d %H:%M}</div>
+      </div>
+    </section>
+    """,
+    width="stretch",
+)
+
+location_result = location_component(
+    data={
+        "located": bool(st.session_state.get("nearby_location")),
+        "error": (
+            {"message": st.session_state["nearby_location_error"]}
+            if st.session_state.get("nearby_location_error")
+            else None
+        ),
+    },
+    default={"location": None, "error": None},
+    on_location_change=lambda: None,
+    on_error_change=lambda: None,
+    key="nearby_device_location_component",
+)
+if location_result.location:
+    st.session_state["nearby_location"] = location_result.location
+    st.session_state.pop("nearby_location_error", None)
+if location_result.error:
+    st.session_state["nearby_location_error"] = location_result.error.get(
+        "message", "無法取得定位。"
     )
 
-    location_result = location_component(
-        data={
-            "located": bool(st.session_state.get("nearby_location")),
-            "error": (
-                {"message": st.session_state["nearby_location_error"]}
-                if st.session_state.get("nearby_location_error")
-                else None
-            ),
-        },
-        default={"location": None, "error": None},
-        on_location_change=lambda: None,
-        on_error_change=lambda: None,
-        key="nearby_device_location_component",
-    )
-    if location_result.location:
-        st.session_state["nearby_location"] = location_result.location
-        st.session_state.pop("nearby_location_error", None)
-    if location_result.error:
-        st.session_state["nearby_location_error"] = location_result.error.get(
-            "message", "無法取得定位。"
+location = st.session_state.get("nearby_location")
+if location:
+    nearby_latest = nearest_stations(
+        raw[raw["publishtime"] == times[-1]],
+        float(location["latitude"]),
+        float(location["longitude"]),
+    ).head(5)
+    if nearby_latest.empty:
+        st.info("已取得裝置位置，但最新資料中沒有可計算距離的測站座標。")
+    else:
+        accuracy = location.get("accuracy")
+        location_note = (
+            f"裝置定位精度約 {accuracy:.0f} 公尺"
+            if accuracy is not None
+            else "使用裝置定位"
         )
+        st.caption(
+            f"📍 最近的五個測站 · {location_note} · "
+                f"資料時間 {t_sel:%m/%d %H:%M}"
+        )
+        nearby_display = nearby_latest.copy()
+        nearby_display["距離（公里）"] = nearby_display["距離（公里）"].round(1)
+        nearby_display["aqi"] = nearby_display["aqi"].map(
+            lambda value: "無資料" if pd.isna(value) else int(value)
+        )
+        st.dataframe(
+            nearby_display[
+                ["county", "sitename", "距離（公里）", "aqi", "status"]
+            ].rename(
+                columns={
+                    "county": "縣市",
+                    "sitename": "測站",
+                    "aqi": "AQI",
+                    "status": "狀態",
+                }
+            ),
+            hide_index=True,
+            use_container_width=True,
+        )
+k1, k2 = st.columns(2)
+k1.metric(
+    change_metric_label,
+    "無前一時段"
+    if summary_prev is None or pd.isna(summary_prev)
+    else f"{current_aqi - summary_prev:+.1f}",
+    help="目前地區或附近測站的 AQI 平均值，相較前一個資料時段；不受 AQI 篩選影響。",
+)
+k2.metric(
+    risk_metric_label,
+    int((summary_snap["aqi"] > 100).sum()),
+    help="目前地區或最近五個測站中，AQI 超過 100 的測站數；不受 AQI 篩選影響。",
+)
 
-    location = st.session_state.get("nearby_location")
-    if location:
-        nearby_latest = nearest_stations(
-            raw[raw["publishtime"] == times[-1]],
-            float(location["latitude"]),
-            float(location["longitude"]),
-        ).head(5)
-        if nearby_latest.empty:
-            st.info("已取得裝置位置，但最新資料中沒有可計算距離的測站座標。")
-        else:
-            accuracy = location.get("accuracy")
-            location_note = (
-                f"裝置定位精度約 {accuracy:.0f} 公尺"
-                if accuracy is not None
-                else "使用裝置定位"
-            )
-            st.caption(
-                f"📍 最近的五個測站 · {location_note} · "
-                f"資料時間 {times[-1]:%m/%d %H:%M}"
-            )
-            nearby_display = nearby_latest.copy()
-            nearby_display["距離（公里）"] = nearby_display["距離（公里）"].round(1)
-            nearby_display["aqi"] = nearby_display["aqi"].map(
-                lambda value: "無資料" if pd.isna(value) else int(value)
-            )
-            st.dataframe(
-                nearby_display[
-                    ["county", "sitename", "距離（公里）", "aqi", "status"]
-                ].rename(
-                    columns={
-                        "county": "縣市",
-                        "sitename": "測站",
-                        "aqi": "AQI",
-                        "status": "狀態",
-                    }
-                ),
-                hide_index=True,
-                use_container_width=True,
-            )
-    k1, k2 = st.columns(2)
-    k1.metric(
-        change_metric_label,
-        "無前一時段"
-        if summary_prev is None or pd.isna(summary_prev)
-        else f"{current_aqi - summary_prev:+.1f}",
-        help="目前地區或附近測站的 AQI 平均值，相較前一個資料時段；不受 AQI 篩選影響。",
+
+tab_map, tab_history, tab_analysis = st.tabs(
+    ["現在與附近", "歷史變化", "進階分析"]
+)
+with tab_history:
+    tab_history_compare, tab_trend, tab_station_time = st.tabs(
+        ["歷史對比", "時間趨勢", "縣市熱圖"]
     )
-    k2.metric(
-        risk_metric_label,
-        int((summary_snap["aqi"] > 100).sum()),
-        help="目前地區或最近五個測站中，AQI 超過 100 的測站數；不受 AQI 篩選影響。",
+with tab_analysis:
+    tab_cmp, tab_station, tab_data = st.tabs(
+        ["區域比較", "測站分析", "資料下載"]
     )
 
 
 # ---------- 地圖 ----------
-if page_view == "最近":
+with tab_map:
     render_aqi_level_filter()
     map_center = (23.7, 121.0)
     map_zoom = 6.4
@@ -1839,8 +1847,11 @@ if page_view == "最近":
 
 
 # ---------- 趨勢 ----------
-if page_view == "進階分析" and advanced_panel in {"測站趨勢", "多縣市趨勢"}:
-    if advanced_panel == "測站趨勢":
+with tab_trend:
+    render_history_load_prompt("load_history_from_trend")
+    column1, column2 = st.columns(2)
+
+    with column1:
         st.subheader("測站 AQI 與污染物趨勢")
         top3 = snap.nlargest(3, "aqi")["station"].tolist()
         location = st.session_state.get("nearby_location")
@@ -1886,7 +1897,7 @@ if page_view == "進階分析" and advanced_panel in {"測站趨勢", "多縣市
         else:
             st.info("請至少選一個測站。")
 
-    if advanced_panel == "多縣市趨勢":
+    with column2:
         st.subheader("多縣市污染指標變化")
 
         grouping = st.radio(
@@ -1945,7 +1956,8 @@ if page_view == "進階分析" and advanced_panel in {"測站趨勢", "多縣市
 
 
 # ---------- 歷史對比 ----------
-if page_view == "歷史比對":
+with tab_history_compare:
+    render_history_load_prompt("load_history_from_comparison")
     st.subheader("現在和過去相比，空氣品質有什麼變化？")
     st.caption(
         "比較時間採用側欄目前選取的資料時間；基準時間可選有資料的任一較早時段。"
@@ -1997,9 +2009,6 @@ if page_view == "歷史比對":
         else:
             matched["AQI 變化"] = matched["目前 AQI"] - matched["基準 AQI"]
             matched = matched.sort_values("AQI 變化", ascending=False)
-            matched["變化方向"] = matched["AQI 變化"].map(
-                lambda value: "惡化" if value > 0 else "改善" if value < 0 else "持平"
-            )
             mean_change = matched["目前 AQI"].mean() - matched["基準 AQI"].mean()
             improved_count = int(matched["AQI 變化"].lt(0).sum())
             worsened_count = int(matched["AQI 變化"].gt(0).sum())
@@ -2021,43 +2030,43 @@ if page_view == "歷史比對":
                 f"另有 {unmatched} 個測站因其中一個時段缺值而未納入。"
             )
 
-            top_changes = pd.concat([matched.head(10), matched.tail(10)]).drop_duplicates(
-                "station"
-            )
-            change_chart = (
-                alt.Chart(top_changes)
-                .mark_bar()
-                .encode(
-                    x=alt.X("AQI 變化:Q", title="變化（目前 − 基準）"),
-                    y=alt.Y("station:N", sort="-x", title=None),
-                    color=alt.Color(
-                        "變化方向:N",
-                        title=None,
-                        scale=alt.Scale(
-                            domain=["惡化", "改善", "持平"],
-                            range=["#d85b50", "#39a67a", "#8a8a8a"],
-                        ),
-                    ),
-                    tooltip=[
-                        "county:N", "station:N", "基準 AQI:Q",
-                        "目前 AQI:Q", "AQI 變化:Q",
-                    ],
-                )
-                .properties(height=max(300, 24 * len(top_changes)))
-            )
-            st.altair_chart(change_chart, use_container_width=True)
-
-            with st.expander("查看縣市平均變化"):
-                county_change = (
-                    matched.groupby("county")["AQI 變化"]
-                    .mean()
-                    .sort_values(key=lambda values: values.abs(), ascending=False)
-                    .head(12)
-                )
-                if county_change.empty:
-                    st.info("目前沒有足夠資料計算縣市變化。")
+            worse, better = st.columns(2)
+            worsening = matched[matched["AQI 變化"] > 0].head(10)
+            improving = matched[matched["AQI 變化"] < 0].tail(10).sort_values("AQI 變化")
+            with worse:
+                st.markdown("**AQI 上升最多的測站**")
+                if worsening.empty:
+                    st.info("沒有 AQI 上升的測站。")
                 else:
-                    st.bar_chart(county_change, horizontal=True)
+                    chart = alt.Chart(worsening).mark_bar(color="#d85b50").encode(
+                        x=alt.X("AQI 變化:Q", title="AQI 增加值"),
+                        y=alt.Y("station:N", sort="-x", title=None),
+                        tooltip=["station:N", "county:N", "基準 AQI:Q", "目前 AQI:Q", "AQI 變化:Q"],
+                    )
+                    st.altair_chart(chart, use_container_width=True)
+            with better:
+                st.markdown("**AQI 下降最多的測站**")
+                if improving.empty:
+                    st.info("沒有 AQI 下降的測站。")
+                else:
+                    chart = alt.Chart(improving).mark_bar(color="#39a67a").encode(
+                        x=alt.X("AQI 變化:Q", title="AQI 減少值"),
+                        y=alt.Y("station:N", sort="x", title=None),
+                        tooltip=["station:N", "county:N", "基準 AQI:Q", "目前 AQI:Q", "AQI 變化:Q"],
+                    )
+                    st.altair_chart(chart, use_container_width=True)
+
+            st.markdown("**縣市平均 AQI 變化**")
+            county_change = (
+                matched.groupby("county")["AQI 變化"]
+                .mean()
+                .sort_values(key=lambda values: values.abs(), ascending=False)
+                .head(12)
+            )
+            if county_change.empty:
+                st.info("目前沒有足夠資料計算縣市變化。")
+            else:
+                st.bar_chart(county_change, horizontal=True)
 
             with st.expander("查看所有可比較測站"):
                 st.dataframe(
@@ -2073,8 +2082,10 @@ if page_view == "歷史比對":
 
 
 # ---------- 比較 ----------
-if page_view == "進階分析" and advanced_panel in {"區域排名", "污染物關聯"}:
-    if advanced_panel == "區域排名":
+with tab_cmp:
+    column1, column2 = st.columns(2)
+
+    with column1:
         st.subheader("空氣品質區域排名")
 
         level = st.radio(
@@ -2095,7 +2106,6 @@ if page_view == "進階分析" and advanced_panel in {"區域排名", "污染物
                 "平均 AQI 排名",
                 "各縣市／區域／測站狀態數",
                 "全台空品狀態分布",
-                "目前主要污染物",
             ],
         )
         if bar_content == "平均 AQI 排名":
@@ -2119,11 +2129,11 @@ if page_view == "進階分析" and advanced_panel in {"區域排名", "污染物
             "中心堆疊": "center",
             "重疊": "layered",
         }
-        if bar_content == "各縣市／區域／測站狀態數":
-            bar_stack_label = st.selectbox(
-                "系列呈現方式",
-                list(bar_stack_options),
-            )
+        bar_stack_label = st.selectbox(
+            "系列呈現方式",
+            list(bar_stack_options),
+            disabled=bar_content != "各縣市／區域／測站狀態數",
+        )
         if bar_content == "平均 AQI 排名":
             order = st.radio(
                 "排序",
@@ -2154,25 +2164,14 @@ if page_view == "進階分析" and advanced_panel in {"區域排名", "污染物
                 horizontal=(bar_orientation == "橫向"),
                 stack=bar_stack_options[bar_stack_label],
             )
-        elif bar_content == "全台空品狀態分布":
+        else:
             status_counts = snap["status"].value_counts().reindex(
                 status_opts, fill_value=0
             )
             st.bar_chart(status_counts, horizontal=(bar_orientation == "橫向"))
-        else:
-            pollutants = (
-                snap["pollutant"]
-                .replace(r"^\s*$", pd.NA, regex=True)
-                .dropna()
-                .value_counts()
-            )
-            if pollutants.empty:
-                st.info("這個時間點沒有測站標示主要污染物。")
-            else:
-                st.bar_chart(pollutants, horizontal=True)
 
-    if advanced_panel == "污染物關聯":
-        with st.expander("污染物與 AQI 關聯", expanded=True):
+    with column2:
+        with st.expander("進階分析：污染物與 AQI 關聯", expanded=False):
             st.caption("用散佈圖探索指標是否一起變動；相關不代表因果。")
             options = list(metrics)
 
@@ -2224,8 +2223,21 @@ if page_view == "進階分析" and advanced_panel in {"區域排名", "污染物
                 size=size_label,
             )
 
+    st.subheader("目前主要污染物")
+    pollutants = (
+        snap["pollutant"]
+        .replace(r"^\s*$", pd.NA, regex=True)
+        .dropna()
+        .value_counts()
+    )
+    if pollutants.empty:
+        st.info("這個時間點沒有測站標示主要污染物（代表空氣品質良好）。")
+    else:
+        st.bar_chart(pollutants, horizontal=True)
+
+
 # ---------- 單一測站 ----------
-if page_view == "進階分析" and advanced_panel == "單站分析":
+with tab_station:
     station_base = summary_base if nearby_station_names else base
     names = sorted(station_base["station"].unique())
     default_index = names.index(worst["station"]) if worst["station"] in names else 0
@@ -2248,7 +2260,10 @@ if page_view == "進階分析" and advanced_panel == "單站分析":
         index=default_index,
     )
 
-    one = station_base[station_base["station"] == station].sort_values("publishtime")
+    one = station_base[
+        (station_base["station"] == station)
+        & (station_base["publishtime"].dt.date == selected_date)
+    ].sort_values("publishtime")
     current_station = one[one["publishtime"] == t_sel]
 
     if current_station.empty:
@@ -2291,7 +2306,7 @@ if page_view == "進階分析" and advanced_panel == "單站分析":
 
 
 # ---------- 資料 ----------
-if page_view == "進階分析" and advanced_panel == "資料下載":
+with tab_data:
     st.caption("呈現目前時間與篩選條件下的測站觀測資料，可排序或下載 CSV。")
 
     columns = [
@@ -2343,7 +2358,8 @@ if page_view == "進階分析" and advanced_panel == "資料下載":
 
 
 # ---------- 進階圖表：Altair 熱圖 ----------
-if page_view == "進階分析" and advanced_panel == "縣市 AQI 時序":
+with tab_station_time:
+    render_history_load_prompt("load_history_from_heatmap")
     st.subheader("縣市測站 AQI 時序分布")
     st.caption(
         "選擇縣市查看該縣市各測站隨時間的 AQI 變化；移到色塊上可查看測站、時間與 AQI。"
