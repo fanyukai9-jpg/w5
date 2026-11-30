@@ -6,7 +6,6 @@
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import json
-import time
 from html import escape
 from math import asin, cos, log, pi, radians, sin, sqrt, tan
 from pathlib import Path
@@ -107,6 +106,65 @@ location_component = st.components.v2.component(
     }
     """,
 )
+
+map_scroll_keeper = st.components.v2.component(
+    name="air_quality_map_scroll_keeper",
+    html="",
+    css=":host { display: none !important; }",
+    js="""
+    export default function({ data }) {
+        const key = "__airQualityMapScrollKeeper";
+        const keeper = window[key] || (window[key] = {
+            scrollY: window.scrollY,
+            userIntentUntil: 0,
+            userAction: 0,
+            listening: false,
+            restoring: false,
+        });
+
+        if (data?.mode === "watch" && !keeper.listening) {
+            const markUserIntent = () => {
+                keeper.userIntentUntil = Date.now() + 1200;
+                keeper.userAction += 1;
+            };
+            window.addEventListener("wheel", markUserIntent, {passive: true});
+            window.addEventListener("touchstart", markUserIntent, {passive: true});
+            window.addEventListener("pointerdown", markUserIntent, {passive: true});
+            window.addEventListener("keydown", (event) => {
+                if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) {
+                    markUserIntent();
+                }
+            });
+            window.addEventListener("scroll", () => {
+                if (!keeper.restoring && Date.now() <= keeper.userIntentUntil) {
+                    keeper.scrollY = window.scrollY;
+                }
+            }, {passive: true});
+            keeper.listening = true;
+        }
+
+        if (data?.mode === "restore") {
+            const savedScrollY = keeper.scrollY;
+            const userActionAtStart = keeper.userAction;
+            const restore = () => {
+                if (keeper.userAction !== userActionAtStart) return;
+                keeper.restoring = true;
+                window.scrollTo(0, savedScrollY);
+                requestAnimationFrame(() => {
+                    if (keeper.userAction === userActionAtStart) {
+                        window.scrollTo(0, savedScrollY);
+                    }
+                    keeper.restoring = false;
+                });
+            };
+            requestAnimationFrame(restore);
+            window.setTimeout(restore, 80);
+        }
+    };
+    """,
+)
+
+map_scroll_keeper(data={"mode": "watch"}, key="map_scroll_keeper_watch")
 
 ALIASES = {
     "pm2.5": "pm25",
@@ -1248,11 +1306,39 @@ with tab_map:
         index=1,
         key="map_mode",
     )
-    map_data = raw[
-        (raw["publishtime"] == t_sel)
-        & raw["aqi"].ge(aqi_min)
-        & raw["status"].isin(status_pick)
-    ]
+    map_animation_mode = st.toggle(
+        "動畫模式（關閉＝定格）",
+        value=False,
+        key="map_animation_mode",
+        help="關閉時可拖曳時間軸查看單一時間；開啟後可播放或暫停。",
+    )
+    if not map_animation_mode:
+        st.session_state["map_is_playing"] = False
+
+    if "map_frame_manual" not in st.session_state:
+        st.session_state["map_frame_manual"] = False
+    selected_map_time = t_sel if t_sel in times else times[-1]
+    if not st.session_state["map_frame_manual"] or "map_timeline_index" not in st.session_state:
+        st.session_state["map_timeline_index"] = times.index(selected_map_time)
+    else:
+        st.session_state["map_timeline_index"] = max(
+            0, min(int(st.session_state["map_timeline_index"]), len(times) - 1)
+        )
+
+    def toggle_map_playback():
+        st.session_state["map_is_playing"] = not st.session_state.get(
+            "map_is_playing", False
+        )
+        st.session_state["map_frame_manual"] = True
+
+    if map_animation_mode:
+        st.button(
+            "⏸ 暫停" if st.session_state.get("map_is_playing", False) else "▶ 播放",
+            on_click=toggle_map_playback,
+            key="map_playback_toggle",
+            disabled=len(times) < 2,
+        )
+
     map_center = (23.7, 121.0)
     map_zoom = 6.4
     highlighted_counties = st.session_state.get("nearby_counties", [])
@@ -1262,51 +1348,71 @@ with tab_map:
     if focused_county:
         map_center, map_zoom = county_view([focused_county])
 
-    @st.fragment
+    fragment_interval = (
+        1
+        if map_animation_mode and st.session_state.get("map_is_playing", False)
+        else None
+    )
+
+    @st.fragment(run_every=fragment_interval)
     def render_map_playback():
-        play = st.button(
-            "▶ 播放這段時間的地圖動畫",
-            key="map_playback_button",
-            disabled=len(times) < 2,
+        if st.session_state.get("map_is_playing", False) and len(times) > 1:
+            current_index = int(st.session_state["map_timeline_index"])
+            st.session_state["map_timeline_index"] = (
+                current_index + 1
+            ) % len(times)
+
+        map_scroll_keeper(
+            data={
+                "mode": "restore",
+                "revision": st.session_state.get("map_timeline_index", 0),
+            },
+            key="map_scroll_keeper_restore",
         )
+
+        def handle_timeline_change():
+            st.session_state["map_frame_manual"] = True
+            st.session_state["map_is_playing"] = False
+            st.rerun(scope="app")
+
+        if len(times) > 1:
+            map_timeline_index = st.slider(
+                "歷史時間軸",
+                min_value=0,
+                max_value=len(times) - 1,
+                step=1,
+                format="%d",
+                key="map_timeline_index",
+                on_change=handle_timeline_change,
+                help="拖曳進度條切換歷史資料時間。",
+            )
+        else:
+            map_timeline_index = 0
+
+        map_frame_time = times[int(map_timeline_index)]
+        st.caption(
+            f"顯示時間：{map_frame_time:%m/%d %H:%M}　"
+            f"進度 {int(map_timeline_index) + 1}/{len(times)}"
+        )
+        map_data = raw[
+            (raw["publishtime"] == map_frame_time)
+            & raw["aqi"].ge(aqi_min)
+            & raw["status"].isin(status_pick)
+        ]
 
         if focused_county:
             st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
 
-        caption_slot = st.empty()
-        caption_slot.caption(" ")
         map_slot = st.empty()
-
-        if play:
-            for timestamp in times:
-                frame = raw[
-                    (raw["publishtime"] == timestamp)
-                    & raw["aqi"].ge(aqi_min)
-                    & raw["status"].isin(status_pick)
-                ]
-                caption_slot.markdown(
-                    f"**{timestamp:%m/%d %H:%M}**　"
-                    f"{LABELS[metric]}　測站 {len(frame)}"
-                )
-                draw_map(
-                    frame, metric, low, high, map_slot,
-                    zoom=map_zoom,
-                    center=map_center,
-                    map_mode=map_mode,
-                    highlighted_counties=highlighted_counties,
-                    focused_county=focused_county,
-                    selectable=False,
-                )
-                time.sleep(0.8)
-        else:
-            draw_map(
-                map_data, metric, low, high, map_slot,
-                zoom=map_zoom,
-                center=map_center,
-                map_mode=map_mode,
-                highlighted_counties=highlighted_counties,
-                focused_county=focused_county,
-            )
+        draw_map(
+            map_data, metric, low, high, map_slot,
+            zoom=map_zoom,
+            center=map_center,
+            map_mode=map_mode,
+            highlighted_counties=highlighted_counties,
+            focused_county=focused_county,
+            selectable=not st.session_state.get("map_is_playing", False),
+        )
 
     render_map_playback()
 
