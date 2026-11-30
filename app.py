@@ -1823,14 +1823,7 @@ def apply_history_query():
         "end": end_value,
         "filters": current_filter_snapshot,
     }
-    st.session_state["history_comparison_time_saved"] = None
     st.session_state.pop("history_query_error", None)
-
-
-def save_history_comparison_time():
-    st.session_state["history_comparison_time_saved"] = st.session_state[
-        "history_comparison_time"
-    ]
 
 
 tab_map, tab_history, tab_analysis = st.tabs(
@@ -2189,8 +2182,8 @@ with tab_history_compare:
         show_history_data_warning()
         st.subheader("所選時段內，空氣品質有什麼變化？")
         st.caption(
-            "比較所選區間的起點與終點；基準時間也可切換到區間內其他時段。"
-            "AQI 差異為期末減去基準，正值代表惡化，負值代表改善。"
+            "比較搜尋區間內最早與最晚有資料的時刻。"
+            "AQI 差異為終點減起點，正值代表惡化，負值代表改善。"
         )
         comparison_times = (
             [value for value in history_times if value < history_end_time]
@@ -2200,22 +2193,10 @@ with tab_history_compare:
         if not comparison_times:
             st.info("所選區間至少需要兩個資料時間點才能比較。")
         else:
-            first_time = comparison_times[0]
-            saved_time = st.session_state.get("history_comparison_time_saved")
-            if saved_time not in comparison_times:
-                saved_time = first_time
-            st.session_state["history_comparison_time"] = saved_time
-            baseline_time = st.selectbox(
-                "比較起點（依搜尋起始時間）",
-                options=comparison_times,
-                format_func=lambda value: f"{value:%Y/%m/%d %H:%M}",
-                key="history_comparison_time",
-                on_change=save_history_comparison_time,
-                help="預設使用搜尋起始時間之後，第一個有資料的時刻；也可切換成區間內其他時刻。",
-            )
+            baseline_time = comparison_times[0]
             st.caption(
-                f"比較：{history_end_time:%Y/%m/%d %H:%M}　對比　"
-                f"{baseline_time:%Y/%m/%d %H:%M}"
+                f"比較起點：{baseline_time:%Y/%m/%d %H:%M}　→　"
+                f"比較終點：{history_end_time:%Y/%m/%d %H:%M}"
             )
 
             comparison_data = history_filtered[
@@ -2237,7 +2218,7 @@ with tab_history_compare:
             )
             matched = later.merge(earlier, on="station", how="inner")
             if matched.empty:
-                st.info("這兩個時間點沒有相同測站的有效 AQI，請改選其他基準時間。")
+                st.info("這兩個時間點沒有相同測站的有效 AQI，請調整搜尋時間範圍。")
             else:
                 matched["AQI 變化"] = matched["期末 AQI"] - matched["基準 AQI"]
                 matched = matched.sort_values("AQI 變化", ascending=False)
