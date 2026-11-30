@@ -3,11 +3,11 @@
 import json
 import os
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+
+import requests
 
 
 API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_488"
@@ -54,20 +54,33 @@ def main(output_dir):
     if not api_key:
         raise RuntimeError("MOENV_API_KEY is not configured in GitHub Actions secrets.")
 
-    params = urlencode(
-        {"language": "zh", "offset": 0, "limit": 1000, "api_key": api_key}
-    )
-    request = Request(
-        f"{API_URL}?{params}",
-        headers={"User-Agent": "w5-aqi-snapshot/1.0"},
-    )
-    try:
-        with urlopen(request, timeout=30) as response:
-            payload = json.load(response)
-    except HTTPError as error:
-        raise RuntimeError(f"MOENV API returned HTTP {error.code}.") from None
-    except URLError as error:
-        raise RuntimeError(f"Could not reach MOENV API ({type(error.reason).__name__}).") from None
+    params = {"language": "zh", "offset": 0, "limit": 1000, "api_key": api_key}
+    payload = None
+    for attempt in range(3):
+        try:
+            response = requests.get(API_URL, params=params, timeout=(10, 45))
+            if response.status_code >= 500 and attempt < 2:
+                print(f"MOENV API returned HTTP {response.status_code}; retrying.")
+                time.sleep(5 * (attempt + 1))
+                continue
+            if response.status_code != 200:
+                raise RuntimeError(f"MOENV API returned HTTP {response.status_code}.")
+            payload = response.json()
+            break
+        except requests.Timeout:
+            if attempt == 2:
+                raise RuntimeError("MOENV API request timed out after 3 attempts.") from None
+            print(f"MOENV API request timed out; retrying ({attempt + 1}/3).")
+            time.sleep(5 * (attempt + 1))
+        except requests.RequestException as error:
+            if attempt == 2:
+                raise RuntimeError(
+                    f"Could not reach MOENV API ({type(error).__name__})."
+                ) from None
+            print(f"MOENV API request failed; retrying ({attempt + 1}/3).")
+            time.sleep(5 * (attempt + 1))
+        except ValueError:
+            raise RuntimeError("MOENV API returned invalid JSON.") from None
 
     records = extract_records(payload)
     if not records:

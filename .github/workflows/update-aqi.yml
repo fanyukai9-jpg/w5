@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: "13 * * * *"
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/update-aqi.yml
+      - scripts/update_aqi_snapshot.py
 
 permissions:
   contents: write
@@ -29,7 +35,10 @@ jobs:
             git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/aqi-data"
           fi
 
-      - name: Fetch and prune AQI snapshots
+      - name: Install fetch dependency
+        run: python -m pip install --disable-pip-version-check --no-input requests
+
+      - name: Download Ministry data and prune snapshots
         env:
           MOENV_API_KEY: ${{ secrets.MOENV_API_KEY }}
         run: python scripts/update_aqi_snapshot.py "$RUNNER_TEMP/aqi-data"
