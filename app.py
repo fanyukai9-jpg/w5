@@ -804,7 +804,7 @@ refresh_mode = st.sidebar.selectbox(
     key="refresh_mode",
 )
 
-if refresh_mode == "整點更新":
+if refresh_mode == "整點更新" and not st.session_state.get("map_is_playing", False):
     now = datetime.now(ZoneInfo("Asia/Taipei"))
     interval_to_hour = (
         (60 - now.minute) * 60 - now.second
@@ -1204,6 +1204,20 @@ with tab_map:
     if not map_animation_mode:
         st.session_state["map_is_playing"] = False
 
+    def toggle_map_playback():
+        is_playing = st.session_state.get("map_is_playing", False)
+        st.session_state["map_is_playing"] = not is_playing
+        st.session_state["map_frame_manual"] = True
+        st.session_state["map_animation_last_tick"] = None
+
+    if map_animation_mode:
+        st.button(
+            "⏸ 暫停" if st.session_state.get("map_is_playing", False) else "▶ 播放",
+            on_click=toggle_map_playback,
+            key="map_playback_button",
+            disabled=len(times) < 2,
+        )
+
     map_center = (23.7, 121.0)
     map_zoom = 6.4
     highlighted_counties = st.session_state.get("nearby_counties", [])
@@ -1213,7 +1227,13 @@ with tab_map:
     if focused_county:
         map_center, map_zoom = county_view([focused_county])
 
-    @st.fragment(run_every=5)
+    fragment_interval = (
+        5
+        if map_animation_mode and st.session_state.get("map_is_playing", False)
+        else None
+    )
+
+    @st.fragment(run_every=fragment_interval)
     def render_map_playback():
         if st.session_state.get("map_is_playing", False) and len(times) > 1:
             last_tick = st.session_state.get("map_animation_last_tick")
@@ -1225,24 +1245,12 @@ with tab_map:
                 st.session_state["map_frame_time"] = times[next_index]
                 st.session_state["map_animation_last_tick"] = last_tick + 1
 
-        def toggle_map_playback():
-            is_playing = st.session_state.get("map_is_playing", False)
-            st.session_state["map_is_playing"] = not is_playing
-            if not is_playing:
-                st.session_state["map_frame_manual"] = True
-                st.session_state["map_animation_last_tick"] = None
-
         def pause_map_playback():
+            was_playing = st.session_state.get("map_is_playing", False)
             st.session_state["map_is_playing"] = False
             st.session_state["map_frame_manual"] = True
-
-        if map_animation_mode:
-            st.button(
-                "⏸ 暫停" if st.session_state.get("map_is_playing", False) else "▶ 播放",
-                on_click=toggle_map_playback,
-                key="map_playback_button",
-                disabled=len(times) < 2,
-            )
+            if was_playing:
+                st.rerun()
 
         if len(times) > 1:
             map_frame_time = st.select_slider(
