@@ -910,19 +910,19 @@ def top_n_slider(label: str, total: int, key: str) -> int:
 st.sidebar.title("🌫️ 空品監測條件")
 api_key = secret_key()
 
-if st.session_state.get("refresh_mode") == "整點更新":
-    st.session_state["refresh_mode"] = "每 15 分鐘更新"
+if st.session_state.get("refresh_mode") in {"整點更新", "每 15 分鐘更新"}:
+    st.session_state["refresh_mode"] = "每 1 分鐘更新"
 refresh_mode = st.sidebar.selectbox(
     "資料更新",
-    ["手動更新", "每 15 分鐘更新"],
+    ["手動更新", "每 1 分鐘更新"],
     index=1,
     key="refresh_mode",
 )
 
-if refresh_mode == "每 15 分鐘更新":
+if refresh_mode == "每 1 分鐘更新":
     st_autorefresh(
-        interval=15 * 60 * 1000,
-        key="aqi_15_minute_refresh",
+        interval=60 * 1000,
+        key="aqi_1_minute_refresh",
     )
 
 follow_latest = st.sidebar.toggle("自動跟隨最新資料時間", value=True)
