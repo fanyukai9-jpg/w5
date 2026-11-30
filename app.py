@@ -11,7 +11,7 @@ import json
 from html import escape
 from math import asin, ceil, cos, log, pi, radians, sin, sqrt, tan
 from pathlib import Path
-from datetime import date, datetime
+from datetime import datetime, time
 from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
@@ -1202,35 +1202,32 @@ if not current_times:
 latest_current_time = pd.Timestamp(current_times[-1])
 latest_current_date = latest_current_time.date()
 earliest_calendar_date = (latest_current_time - pd.Timedelta(days=180)).date()
-calendar_date_state = st.session_state.get("data_calendar_date", latest_current_date)
-if isinstance(calendar_date_state, datetime):
-    calendar_date_state = calendar_date_state.date()
-elif not isinstance(calendar_date_state, date):
-    calendar_date_state = pd.Timestamp(calendar_date_state).date()
-calendar_date_state = min(
-    latest_current_date,
-    max(earliest_calendar_date, calendar_date_state),
+current_earliest_time = pd.Timestamp(current_times[0])
+history_query = st.session_state.get("history_query_applied")
+if not isinstance(history_query, dict):
+    history_query = {
+        "start": max(
+            current_earliest_time,
+            latest_current_time - pd.Timedelta(hours=24),
+        ),
+        "end": latest_current_time,
+    }
+    st.session_state["history_query_applied"] = history_query
+history_query_active = True
+history_start = (
+    pd.Timestamp(history_query["start"])
+    if history_query_active
+    else None
 )
-st.session_state["data_calendar_date"] = calendar_date_state
-with st.container(border=True):
-    st.markdown("#### 查詢日期與時間")
-    date_column, time_column, latest_column = st.columns(
-        [1, 1, 0.62], vertical_alignment="bottom"
-    )
-    selected_date = date_column.date_input(
-        "日期",
-        min_value=earliest_calendar_date,
-        max_value=latest_current_date,
-        key="data_calendar_date",
-    )
-    time_control = time_column.empty()
-    latest_control = latest_column.empty()
-
-current_earliest_date = pd.Timestamp(current_times[0]).date()
-date_needs_history = selected_date < current_earliest_date
-history_requested = st.session_state.get("historical_data_requested", False)
-load_older_data = date_needs_history or history_requested
-history_available = False
+history_end = (
+    pd.Timestamp(history_query["end"])
+    if history_query_active
+    else None
+)
+st.session_state.pop("historical_data_requested", None)
+load_older_data = bool(
+    history_query_active and history_start < current_earliest_time
+)
 raw = current
 
 if load_older_data:
@@ -1256,8 +1253,6 @@ if load_older_data:
         history_warning = True
     else:
         raw = pd.concat([history, current], ignore_index=True)
-        history_available = True
-
     raw = compact_observations(
         validate_observations(deduplicate_observations(raw))
     )
@@ -1387,36 +1382,7 @@ selected_counties = st.sidebar.multiselect(
 )
 county_pick = selected_counties or county_opts
 
-date_times = [value for value in times if value.date() == selected_date]
-if not date_times:
-    st.warning(f"{selected_date:%Y/%m/%d} 沒有測站資料，請在日曆選擇其他日期。")
-    st.stop()
-
-if st.session_state.get("data_time_selection") not in date_times:
-    st.session_state["data_time_selection"] = date_times[-1]
-t_sel = time_control.selectbox(
-    "時刻",
-    options=date_times,
-    format_func=lambda value: f"{value:%H:%M}",
-    key="data_time_selection",
-)
-
-
-def return_to_latest_data(latest_date, latest_time):
-    st.session_state["data_calendar_date"] = latest_date
-    st.session_state["data_time_selection"] = latest_time
-
-
-latest_control.button(
-    "回到最新",
-    use_container_width=True,
-    disabled=(selected_date == latest_current_date and t_sel == latest_current_time),
-    on_click=return_to_latest_data,
-    args=(latest_current_date, latest_current_time),
-)
-st.caption(
-    f"顯示 {t_sel:%Y/%m/%d %H:%M} · 當日 {len(date_times)} 個可選時刻"
-)
+t_sel = latest_current_time
 
 aqi_max = max(1, ceil(float(raw["aqi"].max())))
 st.session_state["aqi_min"] = min(
@@ -1451,19 +1417,38 @@ with st.sidebar.expander("進階篩選", expanded=False):
     )
 
 
-def render_history_load_prompt(button_key: str):
-    if not history_available:
-        st.caption("目前只有近期資料；需要比較更早時段時，可載入歷史資料。")
-        if st.button("載入歷史資料", key=button_key):
-            st.session_state["historical_data_requested"] = True
-            st.rerun()
-
-
 base = raw[raw["county"].isin(county_pick)]
-date_base = base[base["publishtime"].dt.date == selected_date]
+date_base = base[base["publishtime"].dt.date == latest_current_date]
 keep = date_base["aqi"].ge(aqi_min) & date_base["status"].isin(status_pick)
 filtered = date_base[keep]
 snap = filtered[filtered["publishtime"] == t_sel]
+
+history_base = base
+history_filtered = history_base.iloc[0:0].copy()
+history_times = []
+history_end_time = None
+history_end_snapshot = history_filtered
+if history_query_active:
+    history_filtered = history_base[
+        history_base["publishtime"].between(history_start, history_end)
+    ]
+    history_filtered = history_filtered[
+        history_filtered["aqi"].ge(aqi_min)
+        & history_filtered["status"].isin(status_pick)
+    ]
+    history_times = sorted(
+        pd.Timestamp(value)
+        for value in history_filtered["publishtime"].dropna().unique()
+    )
+    if history_times:
+        history_end_time = history_times[-1]
+        history_end_snapshot = history_filtered[
+            history_filtered["publishtime"] == history_end_time
+        ]
+
+analysis_filtered = history_filtered if history_query_active else filtered
+analysis_snap = history_end_snapshot if history_query_active else snap
+analysis_time = history_end_time if history_end_time is not None else t_sel
 
 # Keep the first-page summary independent from visual AQI/status filters.
 summary_base = base
@@ -1778,10 +1763,88 @@ k2.metric(
 )
 
 
+def apply_history_query():
+    selected_range = st.session_state.get("history_search_date_range", ())
+    if not isinstance(selected_range, (tuple, list)) or len(selected_range) != 2:
+        st.session_state["history_query_error"] = "請選擇完整的開始與結束日期。"
+        return
+
+    start_date, end_date = selected_range
+    start_time = st.session_state.get("history_search_start_time", time(0, 0))
+    end_time = st.session_state.get("history_search_end_time", time(23, 0))
+    start_value = pd.Timestamp(datetime.combine(start_date, start_time))
+    end_value = pd.Timestamp(datetime.combine(end_date, end_time))
+    if start_value > end_value:
+        st.session_state["history_query_error"] = "結束時間需晚於開始時間。"
+        return
+
+    st.session_state["history_query_applied"] = {
+        "start": start_value,
+        "end": end_value,
+    }
+    st.session_state.pop("history_query_error", None)
+
+
 tab_map, tab_history, tab_analysis = st.tabs(
     ["現在與附近", "歷史變化", "進階分析"]
 )
 with tab_history:
+    if "history_search_date_range" not in st.session_state:
+        st.session_state["history_search_date_range"] = (
+            history_start.date(),
+            history_end.date(),
+        )
+    if "history_search_start_time" not in st.session_state:
+        st.session_state["history_search_start_time"] = history_start.time().replace(
+            minute=0, second=0, microsecond=0
+        )
+    if "history_search_end_time" not in st.session_state:
+        st.session_state["history_search_end_time"] = history_end.time().replace(
+            minute=0, second=0, microsecond=0
+        )
+
+    with st.form("history_search_form", border=False):
+        st.markdown("#### 搜尋歷史資料")
+        date_column, start_column, end_column, search_column = st.columns(
+            [1.55, 0.8, 0.8, 0.7], vertical_alignment="bottom"
+        )
+        date_column.date_input(
+            "日期範圍",
+            min_value=earliest_calendar_date,
+            max_value=latest_current_date,
+            key="history_search_date_range",
+        )
+        hour_options = [time(hour) for hour in range(24)]
+        start_column.selectbox(
+            "開始時刻",
+            hour_options,
+            format_func=lambda value: value.strftime("%H:%M"),
+            key="history_search_start_time",
+        )
+        end_column.selectbox(
+            "結束時刻",
+            hour_options,
+            format_func=lambda value: value.strftime("%H:%M"),
+            key="history_search_end_time",
+        )
+        search_column.form_submit_button(
+            "搜尋",
+            use_container_width=True,
+            on_click=apply_history_query,
+        )
+
+    if st.session_state.get("history_query_error"):
+        st.error(st.session_state["history_query_error"])
+    elif history_query_active:
+        st.caption(
+            f"查詢區間：{history_start:%Y/%m/%d %H:%M} – "
+            f"{history_end:%Y/%m/%d %H:%M} · 地區與 AQI 條件沿用側欄篩選"
+        )
+        if not history_times:
+            st.info("這段時間沒有符合篩選條件的測站資料。")
+    else:
+        st.caption("選擇日期與時刻後搜尋；此查詢不會改變「現在與附近」的最新資料。")
+
     tab_history_compare, tab_trend, tab_station_time = st.tabs(
         ["歷史對比", "時間趨勢", "縣市熱圖"]
     )
@@ -1864,16 +1927,17 @@ with tab_map:
 
 # ---------- 趨勢 ----------
 with tab_trend:
-    render_history_load_prompt("load_history_from_trend")
     column1, column2 = st.columns(2)
 
     with column1:
         st.subheader("測站 AQI 與污染物趨勢")
-        top3 = snap.nlargest(3, "aqi")["station"].tolist()
+        top3 = history_end_snapshot.nlargest(3, "aqi")["station"].tolist()
         location = st.session_state.get("nearby_location")
         nearby_counties = set(st.session_state.get("nearby_counties", []))
         if location and nearby_counties:
-            nearby_now = snap[snap["county"].isin(nearby_counties)]
+            nearby_now = history_end_snapshot[
+                history_end_snapshot["county"].isin(nearby_counties)
+            ]
             preferred = nearest_stations(
                 nearby_now,
                 location["latitude"],
@@ -1884,9 +1948,11 @@ with tab_trend:
         picks = st.multiselect(
             "選擇測站（可多選）",
             sorted(
-                filtered["station"].unique(),
+                history_filtered["station"].unique(),
                 key=lambda name: (
-                    filtered.loc[filtered["station"] == name, "county"].iloc[0]
+                    history_filtered.loc[
+                        history_filtered["station"] == name, "county"
+                    ].iloc[0]
                     not in nearby_counties,
                     name,
                 ),
@@ -1901,8 +1967,8 @@ with tab_trend:
             key="trend_metric",
         )
         if picks:
-            line = filtered[
-                filtered["station"].isin(picks)
+            line = history_filtered[
+                history_filtered["station"].isin(picks)
             ].pivot_table(
                 index="publishtime",
                 columns="station",
@@ -1931,8 +1997,8 @@ with tab_trend:
             key="area_metric",
         )
 
-        area_options = sorted(filtered[group_column].dropna().unique())
-        group_means = filtered.groupby(group_column)[metric2].mean().dropna()
+        area_options = sorted(history_filtered[group_column].dropna().unique())
+        group_means = history_filtered.groupby(group_column)[metric2].mean().dropna()
         default_series_order = group_means.sort_values(ascending=False).index.tolist()
         nearby_counties = set(st.session_state.get("nearby_counties", []))
         if grouping == "縣市":
@@ -1959,7 +2025,9 @@ with tab_trend:
             key=f"area_series_{group_column}",
         )
 
-        area_data = filtered[filtered[group_column].isin(selected_series)].pivot_table(
+        area_data = history_filtered[
+            history_filtered[group_column].isin(selected_series)
+        ].pivot_table(
             index="publishtime",
             columns=group_column,
             values=metric2,
@@ -1973,23 +2041,26 @@ with tab_trend:
 
 # ---------- 歷史對比 ----------
 with tab_history_compare:
-    render_history_load_prompt("load_history_from_comparison")
-    st.subheader("現在和過去相比，空氣品質有什麼變化？")
+    st.subheader("所選時段內，空氣品質有什麼變化？")
     st.caption(
-        "比較時間採用上方選取的資料時間；基準時間可選有資料的較早時段。"
-        "AQI 差異為目前減去基準，正值代表惡化，負值代表改善。"
+        "比較所選區間的起點與終點；基準時間也可切換到區間內其他時段。"
+        "AQI 差異為期末減去基準，正值代表惡化，負值代表改善。"
     )
-    comparison_times = [value for value in times if value < t_sel]
+    comparison_times = (
+        [value for value in history_times if value < history_end_time]
+        if history_end_time is not None
+        else []
+    )
     if not comparison_times:
-        st.info("目前只有一個資料時間點，還沒有可比較的歷史資料。")
+        st.info("所選區間至少需要兩個資料時間點才能比較。")
     else:
-        previous_time = comparison_times[-1]
-        day_ago = t_sel - pd.Timedelta(hours=24)
+        first_time = comparison_times[0]
+        day_ago = history_end_time - pd.Timedelta(hours=24)
         nearest_day = min(comparison_times, key=lambda value: abs(value - day_ago))
         default_time = (
             nearest_day
             if abs((nearest_day - day_ago).total_seconds()) <= 3600
-            else previous_time
+            else first_time
         )
         if st.session_state.get("history_comparison_time") not in comparison_times:
             st.session_state["history_comparison_time"] = default_time
@@ -2000,11 +2071,13 @@ with tab_history_compare:
             key="history_comparison_time",
         )
         st.caption(
-            f"比較：{t_sel:%Y/%m/%d %H:%M}　對比　"
+            f"比較：{history_end_time:%Y/%m/%d %H:%M}　對比　"
             f"{baseline_time:%Y/%m/%d %H:%M}"
         )
 
-        comparison_data = base[base["publishtime"].isin([baseline_time, t_sel])]
+        comparison_data = history_filtered[
+            history_filtered["publishtime"].isin([baseline_time, history_end_time])
+        ]
         earlier = (
             comparison_data[comparison_data["publishtime"] == baseline_time]
             [["station", "aqi"]]
@@ -2013,19 +2086,19 @@ with tab_history_compare:
             .rename(columns={"aqi": "基準 AQI"})
         )
         later = (
-            comparison_data[comparison_data["publishtime"] == t_sel]
+            comparison_data[comparison_data["publishtime"] == history_end_time]
             [["station", "county", "aqi"]]
             .dropna(subset=["aqi"])
             .drop_duplicates("station", keep="last")
-            .rename(columns={"aqi": "目前 AQI"})
+            .rename(columns={"aqi": "期末 AQI"})
         )
         matched = later.merge(earlier, on="station", how="inner")
         if matched.empty:
             st.info("這兩個時間點沒有相同測站的有效 AQI，請改選其他基準時間。")
         else:
-            matched["AQI 變化"] = matched["目前 AQI"] - matched["基準 AQI"]
+            matched["AQI 變化"] = matched["期末 AQI"] - matched["基準 AQI"]
             matched = matched.sort_values("AQI 變化", ascending=False)
-            mean_change = matched["目前 AQI"].mean() - matched["基準 AQI"].mean()
+            mean_change = matched["期末 AQI"].mean() - matched["基準 AQI"].mean()
             improved_count = int(matched["AQI 變化"].lt(0).sum())
             worsened_count = int(matched["AQI 變化"].gt(0).sum())
             unchanged_count = int(matched["AQI 變化"].eq(0).sum())
@@ -2034,7 +2107,7 @@ with tab_history_compare:
             summary[0].metric(
                 "平均 AQI 變化",
                 f"{mean_change:+.1f}",
-                "目前 − 基準",
+                "期末 − 基準",
                 delta_color="inverse",
             )
             summary[1].metric("改善測站", improved_count, delta_color="normal")
@@ -2057,7 +2130,7 @@ with tab_history_compare:
                     chart = alt.Chart(worsening).mark_bar(color="#d85b50").encode(
                         x=alt.X("AQI 變化:Q", title="AQI 增加值"),
                         y=alt.Y("station:N", sort="-x", title=None),
-                        tooltip=["station:N", "county:N", "基準 AQI:Q", "目前 AQI:Q", "AQI 變化:Q"],
+                        tooltip=["station:N", "county:N", "基準 AQI:Q", "期末 AQI:Q", "AQI 變化:Q"],
                     )
                     st.altair_chart(chart, use_container_width=True)
             with better:
@@ -2068,7 +2141,7 @@ with tab_history_compare:
                     chart = alt.Chart(improving).mark_bar(color="#39a67a").encode(
                         x=alt.X("AQI 變化:Q", title="AQI 減少值"),
                         y=alt.Y("station:N", sort="x", title=None),
-                        tooltip=["station:N", "county:N", "基準 AQI:Q", "目前 AQI:Q", "AQI 變化:Q"],
+                        tooltip=["station:N", "county:N", "基準 AQI:Q", "期末 AQI:Q", "AQI 變化:Q"],
                     )
                     st.altair_chart(chart, use_container_width=True)
 
@@ -2091,7 +2164,7 @@ with tab_history_compare:
                             "county": "縣市",
                             "station": "測站",
                         }
-                    )[["縣市", "測站", "基準 AQI", "目前 AQI", "AQI 變化"]],
+                    )[["縣市", "測站", "基準 AQI", "期末 AQI", "AQI 變化"]],
                     hide_index=True,
                     use_container_width=True,
                 )
@@ -2156,7 +2229,7 @@ with tab_cmp:
                 ["高 → 低", "低 → 高"],
                 horizontal=True,
             )
-            rank = snap.groupby(group_column)[rank_metric].mean().sort_values(
+            rank = analysis_snap.groupby(group_column)[rank_metric].mean().sort_values(
                 ascending=(order == "低 → 高")
             )
             count = top_n_slider("顯示前幾名", len(rank), "aqi_rank_count")
@@ -2165,7 +2238,7 @@ with tab_cmp:
                 horizontal=(bar_orientation == "橫向"),
             )
         elif bar_content == "各縣市／區域／測站狀態數":
-            status_matrix = snap.groupby(
+            status_matrix = analysis_snap.groupby(
                 [group_column, "status"]
             ).size().unstack(fill_value=0).reindex(columns=status_opts, fill_value=0)
             status_matrix = status_matrix.loc[
@@ -2181,7 +2254,7 @@ with tab_cmp:
                 stack=bar_stack_options[bar_stack_label],
             )
         else:
-            status_counts = snap["status"].value_counts().reindex(
+            status_counts = analysis_snap["status"].value_counts().reindex(
                 status_opts, fill_value=0
             )
             st.bar_chart(status_counts, horizontal=(bar_orientation == "橫向"))
@@ -2209,7 +2282,7 @@ with tab_cmp:
                 ["status", "region"],
                 format_func={"region": "區域", "status": "空品狀態"}.get,
             )
-            points = snap.dropna(subset=[x_metric, y_metric]).copy()
+            points = analysis_snap.dropna(subset=[x_metric, y_metric]).copy()
             category_label = {"status": "空品狀態", "region": "區域"}[category_column]
             points[category_label] = points[category_column].fillna("未分類").astype(str)
             size_options = [m for m in options if m not in {x_metric, y_metric}] or options
@@ -2241,7 +2314,7 @@ with tab_cmp:
 
     st.subheader("目前主要污染物")
     pollutants = (
-        snap["pollutant"]
+        analysis_snap["pollutant"]
         .replace(r"^\s*$", pd.NA, regex=True)
         .dropna()
         .value_counts()
@@ -2254,14 +2327,22 @@ with tab_cmp:
 
 # ---------- 單一測站 ----------
 with tab_station:
-    station_base = summary_base if nearby_station_names else base
+    if history_query_active and not analysis_filtered.empty:
+        station_base = analysis_filtered
+    elif nearby_station_names:
+        station_base = summary_base
+    else:
+        station_base = base
     names = sorted(station_base["station"].unique())
     default_index = names.index(worst["station"]) if worst["station"] in names else 0
     location = st.session_state.get("nearby_location")
     if location:
         nearest_current = nearest_stations(
             station_base[
-                (station_base["publishtime"] == t_sel)
+                (
+                    station_base["publishtime"]
+                    == (history_end_time if history_query_active else t_sel)
+                )
                 & station_base["station"].isin(names)
             ],
             location["latitude"],
@@ -2276,11 +2357,16 @@ with tab_station:
         index=default_index,
     )
 
-    one = station_base[
-        (station_base["station"] == station)
-        & (station_base["publishtime"].dt.date == selected_date)
+    station_period = (
+        analysis_filtered
+        if history_query_active
+        else base[base["publishtime"].dt.date == latest_current_date]
+    )
+    one = station_period[
+        station_period["station"] == station
     ].sort_values("publishtime")
-    current_station = one[one["publishtime"] == t_sel]
+    station_time = history_end_time if history_query_active else t_sel
+    current_station = one[one["publishtime"] == station_time]
 
     if current_station.empty:
         st.warning("這個測站在所選時間沒有資料。")
@@ -2323,7 +2409,7 @@ with tab_station:
 
 # ---------- 資料 ----------
 with tab_data:
-    st.caption("呈現目前時間與篩選條件下的測站觀測資料，可排序或下載 CSV。")
+    st.caption("呈現目前查詢時間與篩選條件下的測站觀測資料，可排序或下載 CSV。")
 
     columns = [
         column
@@ -2332,7 +2418,7 @@ with tab_data:
             "status", "pollutant", "pm25", "pm10", "o3", "no2",
             "wind_speed", "latitude", "longitude",
         ]
-        if column in snap.columns
+        if column in analysis_snap.columns
     ]
 
     table_labels = {
@@ -2352,36 +2438,35 @@ with tab_data:
         "longitude": "經度",
     }
     st.dataframe(
-        snap[columns].sort_values("aqi", ascending=False).rename(columns=table_labels),
+        analysis_snap[columns].sort_values("aqi", ascending=False).rename(columns=table_labels),
         hide_index=True,
     )
 
     download1, download2 = st.columns(2)
 
     download1.download_button(
-        "⬇ 下載目前時間點（CSV）",
-        snap[columns].to_csv(index=False).encode("utf-8-sig"),
-        file_name=f"aqi_{t_sel:%Y%m%d_%H%M}.csv",
+        "⬇ 下載所選時間點（CSV）",
+        analysis_snap[columns].to_csv(index=False).encode("utf-8-sig"),
+        file_name=f"aqi_{analysis_time:%Y%m%d_%H%M}.csv",
         mime="text/csv",
     )
 
     download2.download_button(
         "⬇ 下載全部篩選結果（CSV）",
-        filtered.to_csv(index=False).encode("utf-8-sig"),
-        file_name="aqi_filtered.csv",
+        analysis_filtered.to_csv(index=False).encode("utf-8-sig"),
+        file_name="aqi_query_filtered.csv",
         mime="text/csv",
     )
 
 
 # ---------- 進階圖表：Altair 熱圖 ----------
 with tab_station_time:
-    render_history_load_prompt("load_history_from_heatmap")
     st.subheader("縣市測站 AQI 時序分布")
     st.caption(
         "選擇縣市查看該縣市各測站隨時間的 AQI 變化；移到色塊上可查看測站、時間與 AQI。"
     )
 
-    heatmap_data = filtered.dropna(subset=["aqi", "publishtime"]).copy()
+    heatmap_data = history_filtered.dropna(subset=["aqi", "publishtime"]).copy()
     if heatmap_data.empty:
         st.info("目前篩選條件下沒有可繪製的 AQI 時序資料。")
     else:
