@@ -1173,128 +1173,9 @@ aqi_low, aqi_high = raw["aqi"].min(), raw["aqi"].max()
 
 
 # ---------- 標題與指標 ----------
-location_scope_note = ""
-if st.session_state.get("nearby_anchor_county"):
-    location_scope_note = (
-        f"｜定位周邊：{st.session_state['nearby_anchor_county']}及相鄰縣市"
-    )
-st.html(
-    f"""
-    <style>
-      .aqi-hero {{
-        position: relative;
-        isolation: isolate;
-        overflow: hidden;
-        min-height: 260px;
-        box-sizing: border-box;
-        display: flex;
-        align-items: flex-end;
-        padding: clamp(1.5rem, 4vw, 3rem);
-        border: 1px solid rgba(255, 255, 255, .42);
-        border-radius: 24px;
-        background-image:
-          linear-gradient(100deg, rgba(8, 25, 44, .84) 0%, rgba(8, 31, 52, .62) 45%, rgba(8, 31, 52, .12) 100%),
-          linear-gradient(0deg, rgba(7, 25, 42, .42), transparent 70%),
-          url('{hero_image_data_uri()}');
-        background-size: cover;
-        background-position: center 54%;
-        box-shadow: 0 18px 42px rgba(17, 39, 61, .18);
-        color: #fff;
-      }}
-      .aqi-hero::after {{
-        content: "";
-        position: absolute;
-        z-index: -1;
-        width: 310px;
-        height: 310px;
-        right: -75px;
-        top: -155px;
-        border: 1px solid rgba(255, 255, 255, .25);
-        border-radius: 50%;
-        box-shadow: 0 0 0 30px rgba(255, 255, 255, .06), 0 0 0 65px rgba(255, 255, 255, .045);
-      }}
-      .aqi-hero__content {{ width: 100%; }}
-      .aqi-hero__eyebrow {{
-        display: inline-flex;
-        align-items: center;
-        gap: .55rem;
-        margin-bottom: .8rem;
-        padding: .42rem .78rem;
-        border: 1px solid rgba(255, 255, 255, .38);
-        border-radius: 999px;
-        background: rgba(255, 255, 255, .13);
-        color: rgba(255, 255, 255, .96);
-        font-size: .76rem;
-        font-weight: 650;
-        letter-spacing: .12em;
-        backdrop-filter: blur(10px);
-      }}
-      .aqi-hero__dot {{
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        background: #b9f0da;
-        box-shadow: 0 0 14px rgba(185, 240, 218, .9);
-      }}
-      .aqi-hero h1 {{
-        margin: 0;
-        color: #fff;
-        font-size: clamp(2rem, 4.5vw, 3.45rem);
-        font-weight: 760;
-        line-height: 1.12;
-        letter-spacing: .025em;
-        text-shadow: 0 3px 20px rgba(0, 0, 0, .28);
-      }}
-      .aqi-hero__subtitle {{
-        max-width: 660px;
-        margin: .75rem 0 1.25rem;
-        color: rgba(255, 255, 255, .9);
-        font-size: 1rem;
-        line-height: 1.65;
-      }}
-      .aqi-hero__meta {{
-        display: flex;
-        flex-wrap: wrap;
-        gap: .5rem;
-      }}
-      .aqi-hero__meta span {{
-        display: inline-block;
-        padding: .46rem .7rem;
-        border: 1px solid rgba(255, 255, 255, .24);
-        border-radius: 10px;
-        background: rgba(11, 29, 47, .34);
-        color: rgba(255, 255, 255, .94);
-        font-size: .78rem;
-        line-height: 1.35;
-        backdrop-filter: blur(8px);
-      }}
-      @media (max-width: 640px) {{
-        .aqi-hero {{ min-height: 300px; border-radius: 18px; background-position: 58% center; }}
-        .aqi-hero__meta {{ display: grid; grid-template-columns: 1fr 1fr; }}
-        .aqi-hero__meta span {{ font-size: .72rem; }}
-      }}
-    </style>
-    <section class="aqi-hero">
-      <div class="aqi-hero__content">
-        <div class="aqi-hero__eyebrow"><i class="aqi-hero__dot"></i>台灣在地空品・即時與趨勢</div>
-        <h1>台灣空氣，現在怎麼樣？</h1>
-        <p class="aqi-hero__subtitle">查看附近測站 AQI，了解目前空氣狀況，再追蹤近期變化。</p>
-        <div class="aqi-hero__meta">
-          <span>{escape(source_note)}　抓取時間 {fetched:%Y/%m/%d %H:%M:%S}</span>
-          <span>最新測站發布　{times[-1]:%Y/%m/%d %H:%M}</span>
-          <span>目前檢視　{t_sel:%m/%d %H:%M}</span>
-          <span>符合條件測站　{len(snap)} / {base[base['publishtime'] == t_sel].shape[0]}{escape(location_scope_note)}</span>
-        </div>
-      </div>
-    </section>
-    """,
-    width="stretch",
-)
-
 if snap.empty:
     st.warning("目前篩選條件下沒有測站，請放寬側邊欄的條件。")
     st.stop()
-
 
 idx = times.index(t_sel)
 prev = (
@@ -1302,7 +1183,6 @@ prev = (
     if idx > 0
     else None
 )
-
 current_aqi = snap["aqi"].mean()
 worst = snap.loc[snap["aqi"].idxmax()]
 aqi_category = next(
@@ -1313,28 +1193,142 @@ aqi_category = next(
     ),
     STATUS_ORDER[-1],
 )
+hero_aqi_color = "#" + "".join(
+    f"{channel:02x}" for channel in rgb_for("aqi", current_aqi, 0, 0)
+)
 
-k1, k2, k3, k4 = st.columns(4)
+location_scope_note = ""
+if st.session_state.get("nearby_anchor_county"):
+    scope_label = f"{st.session_state['nearby_anchor_county']}周邊"
+    location_scope_note = (
+        f"｜定位周邊：{st.session_state['nearby_anchor_county']}及相鄰縣市"
+    )
+elif set(county_pick) == set(raw["county"].dropna().unique()):
+    scope_label = "全台測站"
+else:
+    scope_label = f"{len(county_pick)} 個縣市"
+st.html(
+    f"""
+    <style>
+      .aqi-hero {{
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        min-height: 225px;
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+        padding: clamp(1.35rem, 3.5vw, 2.5rem);
+        border: 1px solid rgba(255, 255, 255, .42);
+        border-radius: 20px;
+        background-image:
+          linear-gradient(100deg, rgba(8, 25, 44, .91) 0%, rgba(8, 31, 52, .76) 56%, rgba(8, 31, 52, .42) 100%),
+          url('{hero_image_data_uri()}');
+        background-size: cover;
+        background-position: center 54%;
+        box-shadow: 0 12px 30px rgba(17, 39, 61, .16);
+        color: #fff;
+      }}
+      .aqi-hero__content {{ width: 100%; max-width: 1040px; }}
+      .aqi-hero__eyebrow {{
+        display: inline-flex;
+        align-items: center;
+        gap: .55rem;
+        margin-bottom: .5rem;
+        color: rgba(255, 255, 255, .96);
+        font-size: .85rem;
+        font-weight: 650;
+        letter-spacing: .04em;
+      }}
+      .aqi-hero__dot {{
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: {hero_aqi_color};
+        box-shadow: 0 0 12px {hero_aqi_color};
+      }}
+      .aqi-hero h1 {{
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: .75rem;
+        margin: 0;
+        color: #fff;
+        font-size: clamp(3.2rem, 7vw, 5.25rem);
+        font-weight: 760;
+        line-height: 1;
+        letter-spacing: -.035em;
+        text-shadow: 0 3px 18px rgba(0, 0, 0, .3);
+      }}
+      .aqi-hero__unit {{ font-size: 1.15rem; font-weight: 650; letter-spacing: .02em; }}
+      .aqi-hero__status {{
+        padding: .38rem .75rem;
+        border: 1px solid rgba(255,255,255,.5);
+        border-radius: 999px;
+        background: {hero_aqi_color};
+        color: #fff;
+        font-size: .95rem;
+        font-weight: 700;
+        letter-spacing: 0;
+        text-shadow: none;
+      }}
+      .aqi-hero__subtitle {{
+        max-width: 650px;
+        margin: .6rem 0 .8rem;
+        color: rgba(255, 255, 255, .9);
+        font-size: .98rem;
+        line-height: 1.5;
+      }}
+      .aqi-hero__summary {{
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1.5rem;
+      }}
+      .aqi-hero__summary div {{ display: grid; gap: .12rem; }}
+      .aqi-hero__summary small {{
+        color: rgba(255, 255, 255, .94);
+        font-size: .72rem;
+        opacity: .78;
+      }}
+      .aqi-hero__summary strong {{ font-size: .94rem; font-weight: 650; }}
+      .aqi-hero__meta {{
+        margin-top: .7rem;
+        color: rgba(255,255,255,.75);
+        font-size: .72rem;
+      }}
+      @media (max-width: 640px) {{
+        .aqi-hero {{ min-height: 0; border-radius: 16px; background-position: 58% center; }}
+        .aqi-hero__summary {{ gap: 1rem; }}
+      }}
+    </style>
+    <section class="aqi-hero">
+      <div class="aqi-hero__content">
+        <div class="aqi-hero__eyebrow"><i class="aqi-hero__dot"></i>{escape(scope_label)}目前空氣品質</div>
+        <h1>{current_aqi:.0f}<span class="aqi-hero__unit">AQI</span><span class="aqi-hero__status">{escape(aqi_category)}</span></h1>
+        <p class="aqi-hero__subtitle">{escape(advice(current_aqi))}</p>
+        <div class="aqi-hero__summary">
+          <div><small>目前最高測站</small><strong>{escape(str(worst['sitename']))}　AQI {worst['aqi']:.0f}</strong></div>
+          <div><small>符合條件測站</small><strong>{len(snap)} / {base[base['publishtime'] == t_sel].shape[0]}{escape(location_scope_note)}</strong></div>
+        </div>
+        <div class="aqi-hero__meta">{escape(source_note)} · 抓取 {fetched:%Y/%m/%d %H:%M:%S} · 測站資料 {t_sel:%Y/%m/%d %H:%M}</div>
+      </div>
+    </section>
+    """,
+    width="stretch",
+)
+
+k1, k2, k3 = st.columns(3)
 k1.metric(
-    "目前整體 AQI",
-    f"{current_aqi:.0f}",
-    None if prev is None or pd.isna(prev)
-    else f"{current_aqi - prev:+.1f}（較前一小時）",
-    delta_color="inverse",
-    help="依目前時間與側欄篩選條件計算；變化值是相較前一個資料時段。",
+    "整體 AQI 變化",
+    "無前一時段" if prev is None or pd.isna(prev) else f"{current_aqi - prev:+.1f}",
+    help="目前篩選範圍內的 AQI 平均值，相較前一個資料時段的變化。",
 )
-k1.caption(f"空品狀態：{aqi_category}")
 k2.metric(
-    "最高測站 AQI",
-    f"{worst['sitename']} {worst['aqi']:.0f}",
-    help="目前篩選範圍內 AQI 最高的測站。",
-)
-k3.metric(
     "AQI > 100 測站",
     int((snap["aqi"] > 100).sum()),
     help="目前篩選範圍內 AQI 超過 100 的測站數。",
 )
-k4.metric(
+k3.metric(
     "空氣良好比例",
     f"{(snap['aqi'] <= 50).mean() * 100:.0f}%",
     help="目前篩選範圍內 AQI 不高於 50 的測站比例。",
