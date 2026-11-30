@@ -202,6 +202,8 @@ def load_live(api_key: str):
         "language": "zh",
         "offset": 0,
         "limit": 1000,
+        "sort": "ImportDate desc",
+        "format": "JSON",
         "api_key": api_key,
     }
     response = requests.get(API_URL, params=params, timeout=20)

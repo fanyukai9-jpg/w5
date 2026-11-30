@@ -54,7 +54,14 @@ def main(output_dir):
     if not api_key:
         raise RuntimeError("MOENV_API_KEY is not configured in GitHub Actions secrets.")
 
-    params = {"language": "zh", "offset": 0, "limit": 1000, "api_key": api_key}
+    params = {
+        "language": "zh",
+        "offset": 0,
+        "limit": 1000,
+        "sort": "ImportDate desc",
+        "format": "JSON",
+        "api_key": api_key,
+    }
     payload = None
     for attempt in range(3):
         try:
