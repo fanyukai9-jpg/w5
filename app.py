@@ -181,6 +181,10 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
         ALIASES.get(str(column).strip().lower(), str(column).strip().lower())
         for column in df.columns
     ]
+    if df.columns.has_duplicates:
+        # Historical and current datasets use aliases such as windspeed/wind_speed
+        # and datacreationdate/publishtime; combine their non-null values.
+        df = df.T.groupby(level=0, sort=False).first().T
 
     for column in NUMERIC:
         if column in df.columns:
