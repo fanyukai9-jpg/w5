@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 5 組｜空品簡報風格預覽</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=DM+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600;700;900&family=Noto+Serif+TC:wght@500;600;700;900&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,600&display=swap" rel="stylesheet">
+<style>
+:root { color-scheme: dark; font-family: "DM Sans", "Noto Sans TC", sans-serif; }
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; background: #10171f; color: #f4f2ec; }
+.gallery { max-width: 1720px; margin: 0 auto; padding: 34px 30px 42px; }
+.gallery-head { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin: 0 0 22px; }
+.gallery-head h1 { margin: 0; font: 700 26px/1.15 "Noto Sans TC", sans-serif; letter-spacing: .02em; }
+.gallery-head p { margin: 0; color: #aeb9c2; font-size: 14px; }
+.options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; }
+.option-label { display:flex; align-items: baseline; gap: 9px; height: 38px; color: #f5f2e9; }
+.option-label b { font: 600 12px/1 "IBM Plex Mono", monospace; color: #e4a36d; letter-spacing: .08em; }
+.option-label strong { font: 600 17px/1.2 "Noto Sans TC", sans-serif; }
+.option-label span { color: #9eabb5; font-size: 12px; }
+.preview-shell { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; outline: 1px solid #52606c; background: #fff; box-shadow: 0 16px 34px #0005; }
+.deck-stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; overflow: hidden; }
+.slide { position:absolute; inset:0; width:1920px; height:1080px; overflow:hidden; display:block; visibility:hidden; opacity:0; pointer-events:none; }
+.slide.active,.slide.visible { visibility:visible; opacity:1; pointer-events:auto; z-index:1; }
+.swiss { --bg:#f7f7f4; --ink:#111416; --muted:#62676b; --accent:#df3227; background:var(--bg); color:var(--ink); font-family:"Archivo","Noto Sans TC",sans-serif; }
+.swiss .gridline { position:absolute; inset:72px; border-left:1px solid #d5d7d5; border-right:1px solid #d5d7d5; }
+.swiss .topline { position:absolute; left:72px; right:72px; top:104px; height:2px; background:#111416; }
+.swiss .serial { position:absolute; right:92px; top:70px; font:500 21px "IBM Plex Mono",monospace; letter-spacing:.1em; }
+.swiss .title { position:absolute; left:122px; top:205px; width:1040px; margin:0; font-size:88px; line-height:1.22; letter-spacing:-.045em; font-weight:800; }
+.swiss .title em { color:var(--accent); font-style:normal; }
+.swiss .sub { position:absolute; left:128px; top:490px; width:915px; color:var(--muted); font:500 32px/1.65 "Noto Sans TC",sans-serif; }
+.swiss .rank { position:absolute; left:1250px; top:245px; width:525px; }
+.swiss .rank-label { border-top:3px solid var(--ink); padding:18px 0 24px; font:600 20px/1.2 "IBM Plex Mono",monospace; letter-spacing:.05em; }
+.swiss .barrow { display:grid; grid-template-columns:150px 1fr 65px; gap:16px; align-items:center; margin:20px 0; font:600 21px "Noto Sans TC",sans-serif; }
+.swiss .bar { height:12px; background:#e5e6e3; }
+.swiss .bar i { display:block; height:100%; background:#181b1c; }
+.swiss .barrow:first-of-type .bar i { background:var(--accent); }
+.swiss .barrow small { font:500 19px "IBM Plex Mono",monospace; text-align:right; }
+.swiss .data-note { position:absolute; right:93px; bottom:220px; width:470px; color:#62676b; font:19px/1.55 "IBM Plex Mono",monospace; }
+.swiss .footer { position:absolute; left:122px; right:92px; bottom:68px; padding-top:19px; border-top:1px solid #aeb2b0; font:500 20px/1.65 "Noto Sans TC",sans-serif; }
+.signal { background:#1c2644; color:#f0ece3; font-family:"Source Serif 4","Noto Serif TC",serif; }
+.signal .grid { position:absolute; inset:0; opacity:.12; background-image:linear-gradient(#96a2bd 1px,transparent 1px),linear-gradient(90deg,#96a2bd 1px,transparent 1px); background-size:80px 80px; }
+.signal .meta { position:absolute; left:116px; top:96px; color:#c8a870; font:500 20px/1.4 "IBM Plex Mono",monospace; letter-spacing:.1em; }
+.signal .title { position:absolute; left:114px; top:210px; width:1000px; margin:0; font-size:86px; line-height:1.28; font-weight:600; letter-spacing:-.025em; }
+.signal .title em { color:#c8a870; font-style:italic; }
+.signal .sub { position:absolute; left:120px; top:490px; width:850px; color:#d4d1c9; font:400 31px/1.65 "DM Sans","Noto Sans TC",sans-serif; }
+.signal .rule { position:absolute; left:120px; top:682px; width:890px; height:1px; background:#8f8c83; }
+.signal .reading { position:absolute; left:120px; top:720px; color:#c8a870; font:600 48px/1.3 "Source Serif 4","Noto Serif TC",serif; }
+.signal .reading span { display:block; margin-top:16px; color:#d4d1c9; font:400 22px/1.4 "IBM Plex Mono",monospace; }
+.signal .right { position:absolute; right:118px; top:190px; width:560px; height:650px; border-left:1px solid #777e8c; padding-left:46px; }
+.signal .right h3 { margin:10px 0 34px; color:#d4d1c9; font:500 22px "IBM Plex Mono",monospace; letter-spacing:.08em; }
+.signal .barrow { display:grid; grid-template-columns:145px 1fr 54px; gap:14px; align-items:center; margin:32px 0; font:500 20px "Noto Sans TC",sans-serif; }
+.signal .bar { height:9px; background:#46516c; }
+.signal .bar i { display:block; height:100%; background:#c8a870; }
+.signal .barrow small { color:#e4d3a7; font:500 18px "IBM Plex Mono",monospace; text-align:right; }
+.signal .foot { position:absolute; left:120px; right:120px; bottom:78px; padding-top:17px; border-top:1px solid #626c83; color:#c8c6c0; font:400 17px/1.65 "DM Sans","Noto Sans TC",sans-serif; }
+.field { background:#ece6d8; color:#18221e; font-family:"DM Sans","Noto Sans TC",sans-serif; }
+.field:before { content:""; position:absolute; inset:0; opacity:.19; background:repeating-radial-gradient(ellipse at 78% 44%, transparent 0 53px, #718273 54px 56px, transparent 57px 91px); }
+.field .top { position:absolute; left:102px; right:102px; top:80px; display:flex; justify-content:space-between; border-bottom:2px solid #31483c; padding-bottom:18px; font:600 20px "IBM Plex Mono",monospace; letter-spacing:.08em; }
+.field .title { position:absolute; left:110px; top:205px; width:930px; margin:0; font:900 86px/1.25 "Noto Sans TC",sans-serif; letter-spacing:-.035em; }
+.field .title em { color:#bc4a2c; font-style:normal; }
+.field .sub { position:absolute; left:116px; top:495px; width:835px; font:500 30px/1.62 "Noto Sans TC",sans-serif; color:#4e5c53; }
+.field .stamp { position:absolute; left:114px; top:710px; padding:16px 22px; border:2px solid #bc4a2c; color:#a43d25; transform:rotate(-2deg); font:600 20px/1.3 "IBM Plex Mono",monospace; letter-spacing:.05em; }
+.field .chart { position:absolute; right:120px; top:195px; width:570px; border-top:4px solid #18221e; padding-top:21px; }
+.field .chart h3 { margin:0 0 28px; font:700 24px "Noto Sans TC",sans-serif; }
+.field .barrow { display:grid; grid-template-columns:142px 1fr 59px; gap:13px; align-items:center; margin:28px 0; font:600 19px "Noto Sans TC",sans-serif; }
+.field .bar { height:15px; background:#d5ccbb; }
+.field .bar i { display:block; height:100%; background:#758a6c; }
+.field .barrow:first-of-type .bar i { background:#bc4a2c; }
+.field .barrow small { font:600 18px "IBM Plex Mono",monospace; text-align:right; }
+.field .code { position:absolute; right:120px; top:590px; width:570px; color:#45554a; font:500 17px/1.55 "IBM Plex Mono",monospace; }
+.field .code b { color:#bc4a2c; font-weight:600; }
+.field .bottom { position:absolute; left:112px; right:112px; bottom:62px; display:flex; justify-content:space-between; gap:32px; border-top:1px solid #8d9485; padding-top:17px; font:500 16px/1.6 "Noto Sans TC",sans-serif; }
+@media (max-width: 1080px) { .gallery { padding:24px 18px; } .options { grid-template-columns:1fr; } .gallery-head { align-items:start; flex-direction:column; } }
+</style>
+</head>
+<body>
+<main class="gallery">
+  <header class="gallery-head">
+    <h1>第 5 組｜臺灣空品簡報風格預覽</h1>
+    <p>同一個主題與資料，三種視覺方向；選定後再延伸為約 13 頁簡報。</p>
+  </header>
+  <div class="options">
+    <article>
+      <div class="option-label"><b>01</b><strong>Swiss Modern</strong><span>清楚、理性、資料導向</span></div>
+      <div class="preview-shell"><div class="deck-stage">
+        <section class="slide active visible swiss">
+          <div class="gridline"></div><div class="topline"></div><div class="serial">AIR QUALITY / TAIWAN　2026—12—21</div>
+          <h2 class="title">中央政府應優先<br>改善哪裡的<em>空氣品質</em>？</h2>
+          <p class="sub">先比較縣市 AQI，再用 PM2.5 與測站時序確認空品負擔是否持續。</p>
+          <div class="rank"><div class="rank-label">縣市平均 AQI｜網站最新快照 22:00</div>
+            <div class="barrow"><span>臺中市</span><div class="bar"><i style="width:100%"></i></div><small>89.3</small></div>
+            <div class="barrow"><span>新竹縣</span><div class="bar"><i style="width:96%"></i></div><small>86</small></div>
+            <div class="barrow"><span>新竹市</span><div class="bar"><i style="width:93%"></i></div><small>83</small></div>
+            <div class="barrow"><span>嘉義市</span><div class="bar"><i style="width:92%"></i></div><small>82</small></div>
+            <div class="barrow"><span>雲林縣</span><div class="bar"><i style="width:91%"></i></div><small>81.8</small></div>
+          </div>
+          <div class="data-note">資料擷取：2026/11/30 22:00<br>27 個時間點｜84 個測站</div>
+          <div class="footer">第 5 組　王奕晴 113201001　游斯婷 113201504　楊采穎 113201527<br>俞媗橪 113707001　范育愷 113707525　林巧晴 114707504</div>
+        </section>
+      </div></div>
+    </article>
+    <article>
+      <div class="option-label"><b>02</b><strong>Signal</strong><span>沉穩、正式、政策簡報感</span></div>
+      <div class="preview-shell"><div class="deck-stage">
+        <section class="slide active visible signal">
+          <div class="grid"></div><div class="meta">第 5 組　／　臺灣空氣品質監測　／　2026.12.21</div>
+          <h2 class="title">中央政府應優先<br>改善哪裡的<br><em>空氣品質？</em></h2>
+          <p class="sub">以縣市為起點，確認高值是否持續，<br>再往下檢視測站與 PM2.5。</p>
+          <div class="rule"></div><div class="reading">臺中市　AQI 89.3<span>網站最新快照｜2026.11.30 22:00</span></div>
+          <div class="right"><h3>縣市平均 AQI / TOP 5</h3>
+            <div class="barrow"><span>臺中市</span><div class="bar"><i style="width:100%"></i></div><small>89.3</small></div>
+            <div class="barrow"><span>新竹縣</span><div class="bar"><i style="width:96%"></i></div><small>86</small></div>
+            <div class="barrow"><span>新竹市</span><div class="bar"><i style="width:93%"></i></div><small>83</small></div>
+            <div class="barrow"><span>嘉義市</span><div class="bar"><i style="width:92%"></i></div><small>82</small></div>
+            <div class="barrow"><span>雲林縣</span><div class="bar"><i style="width:91%"></i></div><small>81.8</small></div>
+          </div>
+          <div class="foot">王奕晴 113201001　｜　游斯婷 113201504　｜　楊采穎 113201527<br>俞媗橪 113707001　｜　范育愷 113707525　｜　林巧晴 114707504</div>
+        </section>
+      </div></div>
+    </article>
+    <article>
+      <div class="option-label"><b>03</b><strong>空品觀測手記</strong><span>地景色彩、實地觀測、公共議題</span></div>
+      <div class="preview-shell"><div class="deck-stage">
+        <section class="slide active visible field">
+          <div class="top"><span>空品觀測手記　／　第 05 組</span><span>資料截點　2026.11.30 22:00</span></div>
+          <h2 class="title">中央政府應優先<br>改善哪裡的<br><em>空氣品質？</em></h2>
+          <p class="sub">從全臺縣市比較開始，追查高 AQI 是否伴隨 PM2.5 偏高與長時間累積。</p>
+          <div class="stamp">最新連續資料<br>27 個時間點｜84 個測站</div>
+          <div class="chart"><h3>網站圖表｜縣市平均 AQI</h3>
+            <div class="barrow"><span>臺中市</span><div class="bar"><i style="width:100%"></i></div><small>89.3</small></div>
+            <div class="barrow"><span>新竹縣</span><div class="bar"><i style="width:96%"></i></div><small>86</small></div>
+            <div class="barrow"><span>新竹市</span><div class="bar"><i style="width:93%"></i></div><small>83</small></div>
+            <div class="barrow"><span>嘉義市</span><div class="bar"><i style="width:92%"></i></div><small>82</small></div>
+            <div class="barrow"><span>雲林縣</span><div class="bar"><i style="width:91%"></i></div><small>81.8</small></div>
+          </div>
+          <div class="code"><b>程式碼線索</b><br>snap.groupby("county")["aqi"]<br>.mean().sort_values(ascending=False)</div>
+          <div class="bottom"><span>臺中市目前排名第一；這是單一最新時間點的縣市平均，還要用時序和測站數確認持續性。</span><span>王奕晴｜游斯婷｜楊采穎｜俞媗橪｜范育愷｜林巧晴</span></div>
+        </section>
+      </div></div>
+    </article>
+  </div>
+</main>
+<script>
+const resizeStages = () => document.querySelectorAll('.preview-shell').forEach(shell => {
+  const stage = shell.querySelector('.deck-stage');
+  const scale = shell.clientWidth / 1920;
+  stage.style.transform = `scale(${scale})`;
+});
+resizeStages();
+window.addEventListener('resize', resizeStages);
+</script>
+</body>
+</html>

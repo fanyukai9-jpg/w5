@@ -624,8 +624,9 @@ def draw_map(
     highlighted_counties: list[str] | None = None,
     focused_county: str | None = None,
     selectable: bool = True,
+    location: dict | None = None,
 ):
-    """繪製測站地圖。"""
+    """繪製測站地圖，並在可用時標出目前裝置位置。"""
     data = data.dropna(subset=["latitude", "longitude"]).copy()
 
     colors = [rgb_for(metric, value, low, high) for value in data[metric]]
@@ -651,8 +652,26 @@ def draw_map(
     data["size_m"] = 100 + ratio * 900
 
     if pdk is None:
+        fallback_data = data.copy()
+        if location:
+            fallback_data = pd.concat(
+                [
+                    fallback_data,
+                    pd.DataFrame(
+                        [
+                            {
+                                "latitude": float(location["latitude"]),
+                                "longitude": float(location["longitude"]),
+                                "hex": "#1769ff",
+                                "size_m": 1800,
+                            }
+                        ]
+                    ),
+                ],
+                ignore_index=True,
+            )
         slot.map(
-            data,
+            fallback_data,
             latitude="latitude",
             longitude="longitude",
             color="hex",
@@ -661,22 +680,68 @@ def draw_map(
         )
         return
 
-    layer = pdk.Layer(
-        "ScatterplotLayer",
-        data=data[
-            [
-                "sitename", "county", "status", "latitude", "longitude",
-                "rgba", "val", "radius_m",
-            ]
-        ],
-        get_position="[longitude, latitude]",
-        get_fill_color="rgba",
-        get_radius="radius_m",
-        radius_min_pixels=5,
-        radius_max_pixels=16,
-        pickable=True,
-        id="aqi-stations",
-    )
+    layers = []
+    if not data.empty:
+        layers.append(
+            pdk.Layer(
+                "ScatterplotLayer",
+                data=data[
+                    [
+                        "sitename", "county", "status", "latitude", "longitude",
+                        "rgba", "val", "radius_m",
+                    ]
+                ],
+                get_position="[longitude, latitude]",
+                get_fill_color="rgba",
+                get_radius="radius_m",
+                radius_min_pixels=5,
+                radius_max_pixels=16,
+                pickable=True,
+                id="aqi-stations",
+            )
+        )
+
+    location_layers = []
+    if location:
+        location_point = {
+            "latitude": float(location["latitude"]),
+            "longitude": float(location["longitude"]),
+        }
+        location_layers.append(
+            pdk.Layer(
+                "ScatterplotLayer",
+                data=[location_point],
+                get_position="[longitude, latitude]",
+                get_fill_color=[23, 105, 255, 255],
+                get_line_color=[255, 255, 255, 255],
+                get_radius=850,
+                radius_min_pixels=16,
+                radius_max_pixels=22,
+                line_width_min_pixels=4,
+                stroked=True,
+                filled=True,
+                pickable=False,
+                id="device-location",
+            )
+        )
+        location_layers.append(
+            pdk.Layer(
+                "TextLayer",
+                data=[{**location_point, "label": "你的位置"}],
+                get_position="[longitude, latitude]",
+                get_text="label",
+                get_size=14,
+                get_color=[255, 255, 255, 255],
+                get_pixel_offset=[0, -24],
+                get_text_anchor="middle",
+                get_alignment_baseline="bottom",
+                font_family="Arial",
+                outline_width=3,
+                outline_color=[15, 23, 42, 255],
+                pickable=False,
+                id="device-location-label",
+            )
+        )
 
     boundary_features = load_county_boundaries()
     highlighted = set(highlighted_counties or [])
@@ -778,7 +843,7 @@ def draw_map(
             )
 
     deck = pdk.Deck(
-        layers=[*boundary_layers, layer],
+        layers=[*boundary_layers, *layers, *location_layers],
         views=[pdk.View(type="MapView", controller=True)],
         initial_view_state=pdk.ViewState(
             latitude=center[0],
@@ -1617,7 +1682,7 @@ with tab_map:
         st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
     st.caption(
         f"顯示時間：{t_sel:%Y/%m/%d %H:%M}。顏色與點大小都代表 AQI；"
-        "可拖曳平移、滾輪縮放，點縣市聚焦。"
+        "藍色圓點標示目前位置；可拖曳平移、滾輪縮放，點縣市聚焦。"
     )
     map_scroll_keeper(data={"mode": "restore", "revision": str(t_sel)}, key="map_scroll_keeper_restore")
     map_counties = set(county_pick)
@@ -1629,9 +1694,11 @@ with tab_map:
         & raw["aqi"].ge(aqi_min)
         & raw["status"].isin(status_pick)
     ]
-    if map_data.empty:
+    if map_data.empty and not location:
         st.info("目前地區、時間與 AQI 篩選條件下沒有符合的測站。")
     else:
+        if map_data.empty:
+            st.info("目前篩選條件下沒有符合的測站；地圖仍顯示你的目前位置。")
         draw_map(
             map_data,
             "aqi",
@@ -1643,6 +1710,7 @@ with tab_map:
             highlighted_counties=highlighted_counties,
             focused_county=focused_county,
             selectable=True,
+            location=location,
         )
 
 
