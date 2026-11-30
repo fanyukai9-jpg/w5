@@ -799,14 +799,27 @@ try:
     try:
         raw, fetched = load_snapshot(AQI_SNAPSHOT_URL)
         source_note = f"GitHub Actions 快照（台灣時間 {fetched:%H:%M} 抓取）"
-    except FileNotFoundError:
+    except (FileNotFoundError, requests.RequestException, RuntimeError) as snapshot_error:
         if not api_key:
-            st.error("尚未建立 GitHub 空品快照；請確認 Actions 已設定 MOENV_API_KEY 並成功執行。")
+            if isinstance(snapshot_error, FileNotFoundError):
+                st.error("尚未建立 GitHub 空品快照；請確認 Actions 已設定 MOENV_API_KEY 並成功執行。")
+            else:
+                st.error("GitHub 空品快照目前無法連線；請稍後按「重新抓取」。")
             st.stop()
-        raw, fetched = load_live(api_key)
-        source_note = f"即時 API（等待 GitHub 首次更新；台灣時間 {fetched:%H:%M} 抓取）"
+        try:
+            raw, fetched = load_live(api_key)
+            source_note = f"即時 API（GitHub 快照暫不可用；台灣時間 {fetched:%H:%M} 抓取）"
+        except requests.exceptions.Timeout:
+            st.error("GitHub 快照與環境部 API 連線逾時，請稍後按「重新抓取」。")
+            st.stop()
+        except requests.exceptions.ConnectionError:
+            st.error("GitHub 快照與環境部 API 目前都無法連線，請稍後按「重新抓取」。")
+            st.stop()
 except requests.exceptions.Timeout:
     st.error("資料來源連線逾時，無法取得最新資料。請稍後按「重新抓取」。")
+    st.stop()
+except requests.exceptions.ConnectionError:
+    st.error("資料來源目前無法連線，請稍後按「重新抓取」。")
     st.stop()
 except Exception as error:
     st.error(f"資料來源暫時無法取得資料（{type(error).__name__}）。請稍後按「重新抓取」。")
