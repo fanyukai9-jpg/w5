@@ -1204,8 +1204,9 @@ with tab_map:
         f"**{map_frame_time:%m/%d %H:%M}**　"
         f"{LABELS[metric]}　測站 {len(map_data)}"
     )
+    map_slot = st.empty()
     draw_map(
-        map_data, metric, low, high,
+        map_data, metric, low, high, map_slot,
         zoom=map_zoom,
         center=map_center,
         map_mode=map_mode,
