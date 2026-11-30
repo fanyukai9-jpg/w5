@@ -4,6 +4,8 @@
 """
 
 import base64
+import gzip
+from concurrent.futures import ThreadPoolExecutor
 import json
 from html import escape
 from math import asin, ceil, cos, log, pi, radians, sin, sqrt, tan
@@ -25,7 +27,7 @@ except ImportError:  # 沒有 pydeck 就退回 st.map
 API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_432"
 AQI_SNAPSHOT_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/current.json"
 AQI_VIDEO_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/aqi-timeline.mp4"
-AQI_HISTORY_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/history.json"
+AQI_HISTORY_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/history_monthly"
 HERO_IMAGE_PATH = Path(__file__).with_name("assets") / "clouds.jpg"
 
 st.set_page_config(
@@ -374,23 +376,50 @@ def load_aqi_video(url: str) -> bytes:
 
 
 @st.cache_data(ttl=900, show_spinner="載入空品歷史快照…")
-def load_history(url: str):
-    """Load the consolidated rolling history without GitHub API rate limits."""
-    response = requests.get(url, timeout=30)
-    if response.status_code != 200:
-        raise RuntimeError(f"GitHub 歷史快照回傳 HTTP {response.status_code}。")
-    try:
-        payload = response.json()
-    except ValueError as error:
-        raise RuntimeError("GitHub 歷史快照不是有效的 JSON。") from error
-    records = payload.get("records") if isinstance(payload, dict) else None
-    if not isinstance(records, list):
-        raise RuntimeError("GitHub 歷史快照格式錯誤。")
+def load_history(base_url: str):
+    """Load six months of compressed monthly history from GitHub Raw."""
+    now = pd.Timestamp.now(tz=ZoneInfo("Asia/Taipei"))
+    month_index = now.year * 12 + now.month - 1
+    month_names = []
+    for index in range(month_index - 6, month_index + 1):
+        year, month = divmod(index, 12)
+        month_names.append(f"{year:04d}-{month + 1:02d}")
+
+    def fetch_month(name):
+        try:
+            response = requests.get(f"{base_url}/{name}.json.gz", timeout=60)
+            if response.status_code != 200:
+                return None
+            payload = json.loads(gzip.decompress(response.content))
+            records = payload.get("records") if isinstance(payload, dict) else None
+            return records if isinstance(records, list) else None
+        except (requests.RequestException, OSError, ValueError):
+            return None
+
+    with ThreadPoolExecutor(max_workers=7) as executor:
+        month_records = list(executor.map(fetch_month, month_names))
+    failed_months = sum(records is None for records in month_records)
+    records = [record for group in month_records if group for record in group]
+    if not records and failed_months:
+        raise RuntimeError(
+            f"六個月歷史資料尚未完整發布（{failed_months}/{len(month_names)} 個月份）。"
+        )
     if not records:
-        return pd.DataFrame()
+        return pd.DataFrame(), failed_months, len(month_names)
 
     df = clean(pd.DataFrame(records))
-    return deduplicate_observations(df)
+    cutoff = now.tz_localize(None) - pd.DateOffset(months=6)
+    def taipei_naive(value):
+        timestamp = pd.Timestamp(value)
+        if pd.isna(timestamp):
+            return pd.NaT
+        if timestamp.tzinfo is not None:
+            return timestamp.tz_convert("Asia/Taipei").tz_localize(None)
+        return timestamp
+
+    df["publishtime"] = df["publishtime"].map(taipei_naive)
+    df = df[df["publishtime"] >= cutoff]
+    return deduplicate_observations(df), failed_months, len(month_names)
 
 
 def deduplicate_observations(data: pd.DataFrame, keep: str = "last") -> pd.DataFrame:
@@ -959,9 +988,13 @@ else:
     history_warning = False
     history_failure_detail = None
     try:
-        history = load_history(AQI_HISTORY_URL)
+        history, failed_history_months, total_history_months = load_history(
+            AQI_HISTORY_URL
+        )
     except Exception as error:
         history = pd.DataFrame()
+        failed_history_months = 0
+        total_history_months = 0
         # Only show safe diagnostics; history requests contain no credentials.
         history_failure_detail = (
             str(error)[:160]
@@ -984,9 +1017,14 @@ else:
         if last_good:
             st.warning("歷史快照目前無法提供，已沿用本次工作階段的歷史資料。")
         elif history_failure_detail:
-            st.warning(f"GitHub 歷史快照載入失敗：{history_failure_detail}")
+            st.warning(f"GitHub 六個月歷史資料載入失敗：{history_failure_detail}")
         else:
-            st.warning("GitHub 歷史目錄目前沒有可用快照，時間軸只顯示最新資料。")
+            st.warning("六個月歷史快照目前沒有資料，時間軸只顯示最新資料。")
+    elif failed_history_months:
+        st.warning(
+            f"六個月歷史資料中有 {failed_history_months}/{total_history_months} "
+            "個月份尚未載入，圖表會顯示目前可用的歷史資料。"
+        )
     st.session_state["_last_good_aqi"] = {
         "data": raw.copy(deep=True),
         "fetched": fetched,

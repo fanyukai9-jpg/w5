@@ -1,10 +1,12 @@
-"""Fetch current MOENV AQI data and backfill 24 hours of history."""
+"""Fetch current MOENV AQI data and maintain six months of history."""
 
+import gzip
 import json
 import os
 import re
 import sys
 import time
+from calendar import monthrange
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -14,8 +16,9 @@ import requests
 
 API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_432"
 HISTORY_API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_488"
-HISTORY_LIMIT = 48
-RETENTION = timedelta(hours=48)
+HISTORY_LIMIT = 48  # Keep the animation snapshots small and recent.
+VIDEO_RETENTION = timedelta(hours=48)
+ARCHIVE_MONTHS = 6
 TAIPEI = ZoneInfo("Asia/Taipei")
 
 
@@ -33,7 +36,7 @@ def extract_records(payload):
 
 
 def prune_history(history_dir, now):
-    cutoff = now - RETENTION
+    cutoff = now - VIDEO_RETENTION
     entries = []
     for path in history_dir.glob("*.json"):
         try:
@@ -116,13 +119,63 @@ def parse_publish_time(record):
 
 def iter_months(start, end):
     month = start.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    last_month = end.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    last_included = end - timedelta(microseconds=1)
+    last_month = last_included.replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
+    )
     while month <= last_month:
         yield month
         if month.month == 12:
             month = month.replace(year=month.year + 1, month=1)
         else:
             month = month.replace(month=month.month + 1)
+
+
+def shift_month(month, offset):
+    index = month.year * 12 + month.month - 1 + offset
+    year, month_number = index // 12, index % 12 + 1
+    day = min(month.day, monthrange(year, month_number)[1])
+    return month.replace(year=year, month=month_number, day=day)
+
+
+def save_month_archive(path, fetched_at, records):
+    payload = json.dumps(
+        {"fetched_at": fetched_at, "records": records},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    path.write_bytes(gzip.compress(payload, mtime=0))
+
+
+def load_month_archive(path):
+    try:
+        payload = json.loads(gzip.decompress(path.read_bytes()))
+    except (OSError, ValueError, gzip.BadGzipFile):
+        return []
+    records = payload.get("records") if isinstance(payload, dict) else None
+    return records if isinstance(records, list) else []
+
+
+def record_key(record):
+    row = {str(key).strip().lower(): value for key, value in record.items()}
+    published = parse_publish_time(record)
+    station = row.get("siteid")
+    if not station and row.get("county") and row.get("sitename"):
+        station = (row["county"], row["sitename"])
+    if not published or not station:
+        return None
+    return str(station), published.isoformat()
+
+
+def merge_records(*groups):
+    merged = {}
+    for records in groups:
+        for record in records:
+            if isinstance(record, dict):
+                key = record_key(record)
+                if key:
+                    merged[key] = record
+    return list(merged.values())
 
 
 def fetch_history(api_key, start, end):
@@ -230,23 +283,57 @@ def main(output_dir):
         save_snapshot(history_file, hour_snapshot)
 
     retained = prune_history(history_dir, now)
-    combined_history = []
-    for history_file in sorted(history_dir.glob("*.json")):
+    archive_dir = output_dir / "history_monthly"
+    archive_dir.mkdir(exist_ok=True)
+    archive_start = shift_month(now_taipei, -ARCHIVE_MONTHS).replace(microsecond=0)
+    first_archive_month = archive_start.replace(day=1, hour=0, minute=0, second=0)
+    current_month = now_taipei.replace(day=1, hour=0, minute=0, second=0)
+    archive_months = list(iter_months(first_archive_month, now_taipei))
+    for archive_file in archive_dir.glob("*.json.gz"):
         try:
-            history_snapshot = json.loads(history_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            month = datetime.strptime(archive_file.stem.removesuffix(".json"), "%Y-%m")
+        except ValueError:
+            archive_file.unlink()
             continue
-        file_records = history_snapshot.get("records")
-        if isinstance(file_records, list):
-            combined_history.extend(file_records)
-    save_snapshot(
-        output_dir / "history.json",
-        {"fetched_at": fetched_at, "records": combined_history},
-    )
+        if month.replace(tzinfo=TAIPEI) < first_archive_month:
+            archive_file.unlink()
+
+    recent_live_records = [
+        record for record in records
+        if (published := parse_publish_time(record)) is not None
+        and first_hour <= published <= now_taipei
+    ]
+    for month in archive_months:
+        month_start = max(month, archive_start)
+        next_month = shift_month(month, 1)
+        month_end = min(next_month, now_taipei)
+        archive_file = archive_dir / f"{month:%Y-%m}.json.gz"
+        existing_records = load_month_archive(archive_file) if archive_file.exists() else []
+        needs_backfill = not archive_file.exists() or not existing_records
+        needs_refresh = month.year == current_month.year and month.month == current_month.month
+        if not needs_backfill and not needs_refresh:
+            continue
+
+        fetched_records = (
+            fetch_history(api_key, month_start, month_end)
+            if needs_backfill
+            else historical_records
+        )
+        month_records = [
+            record for record in fetched_records + recent_live_records
+            if (published := parse_publish_time(record)) is not None
+            and month_start <= published < month_end
+        ]
+        month_records = merge_records(existing_records, month_records)
+        if month_records:
+            save_month_archive(archive_file, fetched_at, month_records)
+
+    # Remove the former single-file archive after migration to monthly chunks.
+    (output_dir / "history.json").unlink(missing_ok=True)
     print(
         f"Saved {len(records)} current records and backfilled "
-        f"{len(grouped)} hourly snapshots; retained {retained} snapshots "
-        f"({len(combined_history)} history records)."
+        f"{len(grouped)} recent hourly snapshots; retained {retained} video snapshots "
+        f"and archived up to {ARCHIVE_MONTHS} months of history."
     )
 
 
