@@ -280,7 +280,7 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-@st.cache_data(ttl=3600, show_spinner="向環境部抓取最新資料…")
+@st.cache_data(ttl=300, show_spinner="向環境部抓取最新資料…")
 def load_live(api_key: str):
     """抓取最近 1000 筆資料，並回傳資料與抓取時間。"""
     params = {
@@ -335,7 +335,7 @@ def load_live(api_key: str):
     return deduplicate_observations(df), datetime.now(ZoneInfo("Asia/Taipei"))
 
 
-@st.cache_data(ttl=60, show_spinner="載入 GitHub Actions 空品快照…")
+@st.cache_data(ttl=300, show_spinner="載入 GitHub Actions 空品快照…")
 def load_snapshot(url: str):
     """從公開的 GitHub 資料分支讀取最近一次排程快照。"""
     response = requests.get(url, timeout=15)
@@ -912,21 +912,21 @@ api_key = secret_key()
 
 if st.session_state.get("refresh_mode") in {
     "整點更新",
-    "每 15 分鐘更新",
+    "每小時更新",
     "每 1 分鐘更新",
 }:
-    st.session_state["refresh_mode"] = "每小時更新"
+    st.session_state["refresh_mode"] = "每 15 分鐘更新"
 refresh_mode = st.sidebar.selectbox(
     "資料更新",
-    ["手動更新", "每小時更新"],
+    ["手動更新", "每 15 分鐘更新"],
     index=1,
     key="refresh_mode",
 )
 
-if refresh_mode == "每小時更新":
+if refresh_mode == "每 15 分鐘更新":
     st_autorefresh(
-        interval=60 * 60 * 1000,
-        key="aqi_hourly_refresh",
+        interval=15 * 60 * 1000,
+        key="aqi_15_minute_refresh",
     )
 
 follow_latest = st.sidebar.toggle("自動跟隨最新資料時間", value=True)
@@ -939,24 +939,43 @@ if st.sidebar.button("🔄 重新抓取"):
 last_good = st.session_state.get("_last_good_aqi")
 current = None
 api_error = None
-if api_key:
+snapshot_error = None
+source_note = "GitHub Actions 快照"
+current_hour = pd.Timestamp.now(tz=ZoneInfo("Asia/Taipei")).tz_localize(None).floor("h")
+try:
+    current, fetched = load_snapshot(AQI_SNAPSHOT_URL)
+    current = validate_observations(current)
+    latest_snapshot_hour = pd.Timestamp(current["publishtime"].max()).floor("h")
+    snapshot_is_current = latest_snapshot_hour >= current_hour
+    if snapshot_is_current:
+        source_note = "GitHub Actions 快照"
+    else:
+        snapshot_error = "GitHub 快照尚未包含台灣當前小時的資料。"
+except Exception:
+    current = None
+    snapshot_is_current = False
+    snapshot_error = "GitHub 快照暫時無法取得。"
+
+if not snapshot_is_current and api_key:
     try:
-        # Prefer the Ministry's live feed so a delayed Actions run cannot make
-        # the dashboard wait for the next GitHub snapshot.
         current, fetched = load_live(api_key)
         current = validate_observations(current)
-        source_note = "環境部即時 API"
+        source_note = "環境部即時 API（GitHub 快照尚未更新）"
     except Exception:
         # Keep the error detail out of the page: request errors can contain URLs.
-        api_error = "環境部即時 API 暫時無法連線，改用 GitHub 快照。"
+        api_error = "環境部即時 API 暫時無法連線。"
+        if current is not None:
+            source_note = "GitHub Actions 快照（環境部 API 暫時無法連線）"
 
-if current is None:
-    try:
-        current, fetched = load_snapshot(AQI_SNAPSHOT_URL)
-        current = validate_observations(current)
-        source_note = "GitHub Actions 快照"
-    except Exception:
-        current = None
+if not snapshot_is_current and current is not None and source_note.startswith("環境部"):
+    latest_live_hour = pd.Timestamp(current["publishtime"].max()).floor("h")
+    if latest_live_hour < current_hour:
+        api_error = "環境部目前也尚未發布台灣當前小時資料，以下顯示最新可取得資料。"
+
+if api_error:
+    st.warning(api_error)
+elif snapshot_error and current is not None and not source_note.startswith("環境部"):
+    st.warning(f"{snapshot_error}目前沿用可用的 GitHub 快照資料。")
 
 if current is None:
     if last_good:
@@ -971,8 +990,6 @@ if current is None:
         st.error("環境部即時 API 與 GitHub 快照都無法取得資料，請稍後按「重新抓取」。")
         st.stop()
 else:
-    if api_error:
-        st.warning(api_error)
     history_warning = False
     try:
         history = load_history(AQI_HISTORY_INDEX_URL)
