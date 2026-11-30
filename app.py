@@ -532,12 +532,24 @@ def validate_observations(data: pd.DataFrame) -> pd.DataFrame:
         raise ValueError(f"資料缺少必要欄位：{', '.join(missing)}")
     if data["publishtime"].isna().all():
         raise ValueError("資料沒有有效的發布時間。")
-    if data["aqi"].isna().all():
-        raise ValueError("資料沒有有效的 AQI 數值。")
+
     if "status" not in data.columns:
         data["status"] = "資料未提供"
+        missing_status = pd.Series(True, index=data.index)
     else:
-        data["status"] = data["status"].fillna("資料未提供")
+        status_text = data["status"].astype("string").str.strip()
+        missing_status = status_text.isna() | status_text.str.lower().isin(
+            {"", "none", "nan", "null", "<na>", "資料未提供"}
+        )
+        data["status"] = status_text.mask(missing_status, "資料未提供")
+
+    # Some station feeds use AQI 0 together with a missing status as a placeholder.
+    # Keep the station and its distance, but exclude the invalid AQI from summaries.
+    missing_aqi_placeholder = missing_status & data["aqi"].eq(0)
+    data.loc[missing_aqi_placeholder, "aqi"] = float("nan")
+    if data["aqi"].isna().all():
+        raise ValueError("資料沒有有效的 AQI 數值。")
+
     if "pollutant" not in data.columns:
         data["pollutant"] = pd.NA
     return data
@@ -1665,6 +1677,9 @@ if location:
         )
         nearby_display = nearby_latest.copy()
         nearby_display["距離（公里）"] = nearby_display["距離（公里）"].round(1)
+        nearby_display["aqi"] = nearby_display["aqi"].map(
+            lambda value: "無資料" if pd.isna(value) else int(value)
+        )
         st.dataframe(
             nearby_display[
                 ["county", "sitename", "距離（公里）", "aqi", "status"]
