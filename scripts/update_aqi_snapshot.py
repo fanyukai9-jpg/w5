@@ -99,7 +99,7 @@ def parse_publish_time(record):
         (
             value
             for key, value in record.items()
-            if str(key).strip().lower() == "datacreationdate"
+            if str(key).strip().lower() in {"datacreationdate", "publishtime"}
         ),
         None,
     )
@@ -211,8 +211,15 @@ def main(output_dir):
             "previous snapshots were kept."
         )
 
-    # The live dataset is the freshest source for the current hour.
-    grouped[last_hour] = records
+    # Merge current data under its actual published hour, which may lag the run time.
+    live_grouped = {}
+    for record in records:
+        published_at = parse_publish_time(record)
+        if published_at is None or not first_hour <= published_at <= now_taipei:
+            continue
+        hour = published_at.replace(minute=0, second=0, microsecond=0)
+        live_grouped.setdefault(hour, []).append(record)
+    grouped.update(live_grouped)
     for hour, hour_records in grouped.items():
         hour_utc = hour.astimezone(timezone.utc)
         history_file = history_dir / f"{hour_utc:%Y%m%dT%H0000Z}.json"

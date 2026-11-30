@@ -8,7 +8,7 @@ GitHub Actions 每小時抓取一次環境部 AQI 資料，將最新快照放在
 
 ## 執行與資料網址
 
-排程每小時於第 13 分鐘觸發。設定好 `MOENV_API_KEY` 後，請到 **Actions → Update hourly AQI snapshot → Run workflow** 手動執行一次建立初始快照；之後會自動按小時更新。
+排程設定為每小時整點觸發。GitHub Actions 可能因服務負載稍有延遲；快照按環境部資料的實際發布整點歸檔。設定好 `MOENV_API_KEY` 後，請到 **Actions → Update hourly AQI snapshot → Run workflow** 手動執行一次建立初始快照；之後會自動按小時更新。
 
 最新快照網址：
 
