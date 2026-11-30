@@ -1468,6 +1468,7 @@ latest_snapshot = recent_window_data[
 ]
 aqi_low, aqi_high = latest_snapshot["aqi"].min(), latest_snapshot["aqi"].max()
 
+st.title("台灣空氣")
 tab_map, tab_history, tab_analysis = st.tabs(
     ["現在與附近", "歷史查詢", "分析與資料"],
     on_change="rerun",
@@ -1627,15 +1628,6 @@ with tab_map:
                 background: {hero_aqi_color};
                 box-shadow: 0 0 12px {hero_aqi_color};
               }}
-              .aqi-hero h1 {{
-                margin: 0 0 .25rem;
-                color: #fff;
-                font-size: clamp(1.8rem, 3.4vw, 2.65rem);
-                font-weight: 760;
-                line-height: 1.1;
-                letter-spacing: .01em;
-                text-shadow: 0 3px 18px rgba(0, 0, 0, .3);
-              }}
               .aqi-hero__reading {{
                 display: flex;
                 align-items: baseline;
@@ -1706,7 +1698,6 @@ with tab_map:
             </style>
             <section class="aqi-hero">
               <div class="aqi-hero__content">
-                <h1>台灣空氣</h1>
                 <div class="aqi-hero__scope"><i class="aqi-hero__dot"></i>{escape(scope_label)}</div>
                 <div class="aqi-hero__reading-label">{escape(hero_aqi_label)}</div>
                 <div class="aqi-hero__reading"><span class="aqi-hero__value">{current_aqi:.0f}</span><span class="aqi-hero__unit">AQI</span><span class="aqi-hero__status">{escape(aqi_category)}</span></div>
