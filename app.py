@@ -44,8 +44,12 @@ def hero_image_data_uri() -> str:
 
 location_component = st.components.v2.component(
     name="air_quality_device_locator",
-    html='<button id="locate-device">📍 裝置定位並顯示附近測站</button>',
+    html=(
+        '<div id="location-status" role="status">正在取得裝置位置…</div>'
+        '<button id="locate-device" hidden>重新定位</button>'
+    ),
     css="""
+    #location-status { margin: .25rem 0; color: var(--text-color); font-size: .82rem; }
     button {
         border: 1px solid var(--st-primary-color);
         border-radius: 0.5rem;
@@ -57,31 +61,40 @@ location_component = st.components.v2.component(
         cursor: pointer;
         box-shadow: 0 2px 8px rgba(0, 0, 0, .12);
     }
+    button:not([hidden]) { display: inline-block; }
     button:disabled { opacity: 0.65; cursor: wait; }
     """,
     js="""
     export default function({ parentElement, setStateValue, data }) {
         const deviceButton = parentElement.querySelector("#locate-device");
-        if (data?.located) deviceButton.textContent = "📍 重新裝置定位";
+        const status = parentElement.querySelector("#location-status");
+        const requestKey = "__airQualityDeviceLocationRequested";
 
         const showError = (message) => {
+            status.textContent = `無法取得裝置位置：${message}`;
             setStateValue("error", {message});
             deviceButton.disabled = false;
-            deviceButton.textContent = "📍 重試裝置定位";
+            deviceButton.hidden = false;
+            deviceButton.textContent = "重試裝置定位";
         };
 
-        deviceButton.onclick = () => {
+        const requestLocation = () => {
             if (!navigator.geolocation) {
-                showError("此瀏覽器不支援裝置定位。請使用 Safari 或 Chrome。 ");
+                showError("此瀏覽器不支援裝置定位。請使用 Safari 或 Chrome。");
                 return;
             }
+            window[requestKey] = true;
             deviceButton.disabled = true;
-            deviceButton.textContent = "正在取得裝置位置…";
+            deviceButton.hidden = true;
+            status.textContent = "正在取得裝置位置，完成後會顯示你附近的 AQI…";
             try {
                 navigator.geolocation.getCurrentPosition(
                     ({coords}) => {
+                        window[requestKey] = false;
                         deviceButton.disabled = false;
-                        deviceButton.textContent = "📍 裝置位置已取得｜重新定位";
+                        deviceButton.hidden = false;
+                        deviceButton.textContent = "重新定位";
+                        status.textContent = "已取得裝置位置，正在顯示你附近的 AQI。";
                         setStateValue("error", null);
                         setStateValue("location", {
                             latitude: coords.latitude,
@@ -97,14 +110,32 @@ location_component = st.components.v2.component(
                             2: "裝置目前無法取得座標。",
                             3: "裝置定位逾時。請用 Safari 或 Chrome 直接開啟頁面再試。",
                         };
+                        window[requestKey] = false;
                         showError(messages[error.code] || error.message || "裝置定位失敗。");
                     },
                     {enableHighAccuracy: true, timeout: 60000, maximumAge: 30000}
                 );
             } catch (error) {
+                window[requestKey] = false;
                 showError("無法啟動裝置定位，請使用 Safari 或 Chrome 重試。");
             }
         };
+
+        deviceButton.onclick = requestLocation;
+        if (data?.located) {
+            window[requestKey] = false;
+            status.textContent = "已使用裝置位置顯示附近 AQI。";
+            deviceButton.hidden = false;
+            deviceButton.disabled = false;
+            deviceButton.textContent = "重新定位";
+        } else if (data?.error?.message) {
+            status.textContent = `無法取得裝置位置：${data.error.message}`;
+            deviceButton.hidden = false;
+            deviceButton.disabled = false;
+            deviceButton.textContent = "重試裝置定位";
+        } else if (!window[requestKey]) {
+            requestLocation();
+        }
     }
     """,
 )
@@ -1108,6 +1139,16 @@ component_location = (
 )
 if component_location:
     st.session_state["nearby_location"] = component_location
+    st.session_state.pop("nearby_location_error", None)
+component_error = (
+    locator_state.get("error")
+    if isinstance(locator_state, dict)
+    else getattr(locator_state, "error", None)
+)
+if isinstance(component_error, dict):
+    st.session_state["nearby_location_error"] = component_error.get(
+        "message", "無法取得裝置位置。"
+    )
 location = st.session_state.get("nearby_location")
 if location and times:
     location_token = (
@@ -1278,12 +1319,38 @@ hero_aqi_color = "#" + "".join(
     f"{channel:02x}" for channel in rgb_for("aqi", current_aqi, 0, 0)
 )
 
+all_counties_selected = set(county_pick) == set(raw["county"].dropna().unique())
 if nearby_station_names:
-    scope_label = "裝置定位附近"
-elif set(county_pick) == set(raw["county"].dropna().unique()):
-    scope_label = "全台測站"
+    nearby_county = st.session_state.get("nearby_anchor_county", "附近地區")
+    scope_label = f"你附近 · {nearby_county} · 最近 5 站平均"
+    hero_aqi_label = "你附近的 AQI"
+    nearest_station = nearby_latest.iloc[0]
+    hero_location_detail = (
+        f"最近測站：{nearest_station['county']} {nearest_station['sitename']} · "
+        f"{nearest_station['距離（公里）']:.1f} 公里"
+    )
+elif location:
+    scope_label = "已取得位置 · 暫時沒有可用的附近測站"
+    hero_aqi_label = "全台平均 AQI"
+    hero_location_detail = "目前附近測站缺少座標資料，暫時顯示全台平均。"
+elif all_counties_selected:
+    scope_label = (
+        "無法定位 · 目前顯示全台平均"
+        if st.session_state.get("nearby_location_error")
+        else "正在自動定位 · 目前顯示全台平均"
+    )
+    hero_aqi_label = "全台平均 AQI"
+    hero_location_detail = (
+        "正在透過裝置定位你的位置；完成後會自動切換成附近 AQI。"
+        if not st.session_state.get("nearby_location_error")
+        else (
+            "目前無法定位，暫時顯示全台平均。請允許此網站使用裝置位置後重試。"
+        )
+    )
 else:
     scope_label = f"{len(county_pick)} 個縣市"
+    hero_aqi_label = f"{len(county_pick)} 個縣市平均 AQI"
+    hero_location_detail = "選擇全台地區或允許裝置定位，即可查看你附近的空品。"
 highest_station_label = (
     "附近最高測站" if nearby_station_names else "最高測站"
 )
@@ -1321,6 +1388,16 @@ st.html(
         color: #fff;
       }}
       .aqi-hero__content {{ width: 100%; max-width: 1040px; }}
+      .aqi-hero__scope {{
+        display: inline-flex;
+        align-items: center;
+        gap: .55rem;
+        margin: .35rem 0 .45rem;
+        color: rgba(255, 255, 255, .96);
+        font-size: .9rem;
+        font-weight: 650;
+        letter-spacing: .02em;
+      }}
       .aqi-hero__eyebrow {{
         display: inline-flex;
         align-items: center;
@@ -1354,6 +1431,13 @@ st.html(
         gap: .75rem;
         color: #fff;
       }}
+      .aqi-hero__reading-label {{
+        margin: .15rem 0 .15rem;
+        color: rgba(255, 255, 255, .9);
+        font-size: .86rem;
+        font-weight: 700;
+        letter-spacing: .02em;
+      }}
       .aqi-hero__value {{
         font-size: clamp(3.2rem, 7vw, 5.25rem);
         font-weight: 760;
@@ -1380,6 +1464,12 @@ st.html(
         font-size: .98rem;
         line-height: 1.5;
       }}
+      .aqi-hero__location-detail {{
+        margin: -.35rem 0 .8rem;
+        color: rgba(255, 255, 255, .92);
+        font-size: .85rem;
+        line-height: 1.45;
+      }}
       .aqi-hero__summary {{
         display: flex;
         flex-wrap: wrap;
@@ -1404,10 +1494,12 @@ st.html(
     </style>
     <section class="aqi-hero">
       <div class="aqi-hero__content">
-        <div class="aqi-hero__eyebrow"><i class="aqi-hero__dot"></i>現在與附近 · {escape(scope_label)}</div>
         <h1>台灣空氣</h1>
+        <div class="aqi-hero__scope"><i class="aqi-hero__dot"></i>{escape(scope_label)}</div>
+        <div class="aqi-hero__reading-label">{escape(hero_aqi_label)}</div>
         <div class="aqi-hero__reading"><span class="aqi-hero__value">{current_aqi:.0f}</span><span class="aqi-hero__unit">AQI</span><span class="aqi-hero__status">{escape(aqi_category)}</span></div>
         <p class="aqi-hero__subtitle">{escape(advice(current_aqi))}</p>
+        <p class="aqi-hero__location-detail">{escape(hero_location_detail)}</p>
         <div class="aqi-hero__summary">
           <div><small>{highest_station_label}</small><strong>{escape(str(worst['sitename']))}　AQI {worst['aqi']:.0f}</strong></div>
           <div><small>統計測站</small><strong>{escape(summary_station_count)}</strong></div>
@@ -1420,7 +1512,14 @@ st.html(
 )
 
 location_result = location_component(
-    data={"located": bool(st.session_state.get("nearby_location"))},
+    data={
+        "located": bool(st.session_state.get("nearby_location")),
+        "error": (
+            {"message": st.session_state["nearby_location_error"]}
+            if st.session_state.get("nearby_location_error")
+            else None
+        ),
+    },
     default={"location": None, "error": None},
     on_location_change=lambda: None,
     on_error_change=lambda: None,
@@ -1433,8 +1532,6 @@ if location_result.error:
     st.session_state["nearby_location_error"] = location_result.error.get(
         "message", "無法取得定位。"
     )
-if st.session_state.get("nearby_location_error"):
-    st.warning(f"無法取得位置：{st.session_state['nearby_location_error']}")
 
 location = st.session_state.get("nearby_location")
 if location:
@@ -1472,9 +1569,6 @@ if location:
             hide_index=True,
             use_container_width=True,
         )
-else:
-    st.caption("按「裝置定位並顯示附近測站」，查看離你最近的空品觀測站。")
-
 k1, k2 = st.columns(2)
 k1.metric(
     change_metric_label,
