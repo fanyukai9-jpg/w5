@@ -32,7 +32,7 @@ AQI_RECENT_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/re
 HERO_IMAGE_PATH = Path(__file__).with_name("assets") / "clouds.jpg"
 
 st.set_page_config(
-    page_title="台灣空氣｜附近 AQI 與空品變化",
+    page_title="呼吸地圖｜即時空品與歷史變化",
     page_icon="🌫️",
     layout="wide",
 )
@@ -1468,7 +1468,8 @@ latest_snapshot = recent_window_data[
 ]
 aqi_low, aqi_high = latest_snapshot["aqi"].min(), latest_snapshot["aqi"].max()
 
-st.title("台灣空氣")
+st.title("呼吸地圖")
+st.caption("即時空品・附近測站・歷史變化")
 tab_map, tab_history, tab_analysis = st.tabs(
     ["現在與附近", "歷史查詢", "分析與資料"],
     on_change="rerun",
