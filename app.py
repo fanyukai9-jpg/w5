@@ -2326,12 +2326,12 @@ with tab_cmp:
             bar_content = st.selectbox(
                 "圖表內容",
                 [
-                    "平均 AQI 排名",
+                    "指標平均值排名",
                     "各縣市／區域／測站狀態數",
                     "全台空品狀態分布",
                 ],
             )
-            if bar_content == "平均 AQI 排名":
+            if bar_content == "指標平均值排名":
                 if st.session_state.get("rank_metric") not in metrics:
                     st.session_state["rank_metric"] = metrics[0]
                 rank_metric = st.selectbox(
@@ -2357,20 +2357,61 @@ with tab_cmp:
                 list(bar_stack_options),
                 disabled=bar_content != "各縣市／區域／測站狀態數",
             )
-            if bar_content == "平均 AQI 排名":
-                order = st.radio(
-                    "排序",
-                    ["高 → 低", "低 → 高"],
-                    horizontal=True,
+            if bar_content == "指標平均值排名":
+                rank = (
+                    analysis_snap.groupby(group_column)[rank_metric]
+                    .mean()
+                    .dropna()
+                    .sort_values(ascending=False, kind="stable")
                 )
-                rank = analysis_snap.groupby(group_column)[rank_metric].mean().sort_values(
-                    ascending=(order == "低 → 高")
-                )
-                count = top_n_slider("顯示前幾名", len(rank), "aqi_rank_count")
-                st.bar_chart(
-                    rank.head(count),
-                    horizontal=(bar_orientation == "橫向"),
-                )
+                if rank.empty:
+                    st.info("目前所選指標沒有可排名的資料。")
+                else:
+                    count = top_n_slider(
+                        "顯示前幾名", len(rank), "aqi_rank_count"
+                    )
+                    rank = rank.head(count)
+                    rank_data = (
+                        rank.rename("value")
+                        .rename_axis("group")
+                        .reset_index()
+                    )
+                    rank_data["group"] = rank_data["group"].astype(str)
+                    group_order = rank_data["group"].tolist()
+                    if bar_orientation == "橫向":
+                        x_axis = alt.X("value:Q", title=LABELS[rank_metric])
+                        y_axis = alt.Y(
+                            "group:N",
+                            title=None,
+                            sort=group_order,
+                            scale=alt.Scale(reverse=True),
+                        )
+                    else:
+                        x_axis = alt.X("group:N", title=None, sort=group_order)
+                        y_axis = alt.Y("value:Q", title=LABELS[rank_metric])
+                    chart_height = (
+                        max(280, min(800, 32 * len(rank_data)))
+                        if bar_orientation == "橫向"
+                        else 360
+                    )
+                    rank_chart = (
+                        alt.Chart(rank_data)
+                        .mark_bar()
+                        .encode(
+                            x=x_axis,
+                            y=y_axis,
+                            tooltip=[
+                                alt.Tooltip("group:N", title="項目"),
+                                alt.Tooltip(
+                                    "value:Q",
+                                    title=LABELS[rank_metric],
+                                    format=".1f",
+                                ),
+                            ],
+                        )
+                        .properties(height=chart_height)
+                    )
+                    st.altair_chart(rank_chart, use_container_width=True)
             elif bar_content == "各縣市／區域／測站狀態數":
                 status_matrix = analysis_snap.groupby(
                     [group_column, "status"]
