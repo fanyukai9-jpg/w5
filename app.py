@@ -946,43 +946,34 @@ if st.sidebar.button("🔄 重新抓取"):
 last_good = st.session_state.get("_last_good_aqi")
 current = None
 api_error = None
-snapshot_error = None
-source_note = "GitHub Actions 快照"
+source_note = "環境部即時 API"
 current_hour = pd.Timestamp.now(tz=ZoneInfo("Asia/Taipei")).tz_localize(None).floor("h")
-try:
-    current, fetched = load_snapshot(AQI_SNAPSHOT_URL)
-    current = validate_observations(current)
-    latest_snapshot_hour = pd.Timestamp(current["publishtime"].max()).floor("h")
-    snapshot_is_current = latest_snapshot_hour >= current_hour
-    if snapshot_is_current:
-        source_note = "GitHub Actions 快照"
-    else:
-        snapshot_error = "GitHub 快照尚未包含台灣當前小時的資料。"
-except Exception:
-    current = None
-    snapshot_is_current = False
-    snapshot_error = "GitHub 快照暫時無法取得。"
-
-if not snapshot_is_current and api_key:
+if api_key:
     try:
         current, fetched = load_live(api_key)
         current = validate_observations(current)
-        source_note = "環境部即時 API（GitHub 快照尚未更新）"
     except Exception:
-        # Keep the error detail out of the page: request errors can contain URLs.
+        # Request errors can contain URLs or secrets; show only a safe summary.
         api_error = "環境部即時 API 暫時無法連線。"
-        if current is not None:
-            source_note = "GitHub Actions 快照（環境部 API 暫時無法連線）"
+        current = None
 
-if not snapshot_is_current and current is not None and source_note.startswith("環境部"):
-    latest_live_hour = pd.Timestamp(current["publishtime"].max()).floor("h")
-    if latest_live_hour < current_hour:
-        api_error = "環境部目前也尚未發布台灣當前小時資料，以下顯示最新可取得資料。"
+if current is None:
+    try:
+        current, fetched = load_snapshot(AQI_SNAPSHOT_URL)
+        current = validate_observations(current)
+        source_note = "GitHub Actions 快照（環境部 API 暫時無法連線）" if api_key else "GitHub Actions 快照（未設定環境部 API 金鑰）"
+    except Exception:
+        current = None
 
 if api_error:
-    st.warning(api_error)
-elif snapshot_error and current is not None and not source_note.startswith("環境部"):
-    st.warning(f"{snapshot_error}目前沿用可用的 GitHub 快照資料。")
+    st.warning(f"{api_error}目前改用 GitHub 快照備援。" if current is not None else api_error)
+elif not api_key:
+    st.info("未設定環境部 API 金鑰，目前使用 GitHub 快照。")
+
+if current is not None and source_note.startswith("環境部"):
+    latest_live_hour = pd.Timestamp(current["publishtime"].max()).floor("h")
+    if latest_live_hour < current_hour:
+        st.warning("環境部目前尚未發布台灣當前小時資料，以下顯示 API 提供的最新資料。")
 
 if current is None:
     if last_good:
