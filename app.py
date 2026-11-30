@@ -659,39 +659,6 @@ def draw_map(
         slot.pydeck_chart(deck, key="animated_air_quality_map")
 
 
-@st.fragment
-def render_map_playback(
-    raw,
-    times,
-    aqi_min,
-    status_pick,
-    metric,
-    low,
-    high,
-    map_data,
-    map_zoom,
-    map_center,
-    map_mode,
-    highlighted_counties,
-    focused_county,
-):
-    render_map_playback(
-        raw=raw,
-        times=times,
-        aqi_min=aqi_min,
-        status_pick=status_pick,
-        metric=metric,
-        low=low,
-        high=high,
-        map_data=map_data,
-        map_zoom=map_zoom,
-        map_center=map_center,
-        map_mode=map_mode,
-        highlighted_counties=highlighted_counties,
-        focused_county=focused_county,
-    )
-
-
 @st.cache_data
 def load_county_boundaries():
     """載入縣界並略過遠離臺灣周邊的外海多邊形。"""
@@ -1207,8 +1174,6 @@ with tab_map:
             "無法取得位置。請確認瀏覽器已允許定位，或繼續使用全台測站地圖。"
         )
 
-    nearby_slot = st.container()
-
     map_mode = st.radio(
         "地圖樣式",
         ["測站平面圖", "3D AQI 柱狀圖"],
@@ -1239,68 +1204,67 @@ with tab_map:
     if not map_animation_mode:
         st.session_state["map_is_playing"] = False
 
-    if map_animation_mode and st.session_state.get("map_is_playing", False):
-        tick = st_autorefresh(interval=5000, key="map_animation_refresh")
-        last_tick = st.session_state.get("map_animation_last_tick")
-        if last_tick is None or tick < last_tick:
-            st.session_state["map_animation_last_tick"] = tick
-        elif tick > last_tick:
-            current_index = times.index(st.session_state["map_frame_time"])
-            next_index = (current_index + tick - last_tick) % len(times)
-            st.session_state["map_frame_time"] = times[next_index]
-            st.session_state["map_animation_last_tick"] = tick
-
-    def toggle_map_playback():
-        is_playing = st.session_state.get("map_is_playing", False)
-        st.session_state["map_is_playing"] = not is_playing
-        if not is_playing:
-            # Starting playback begins from the frame currently shown.
-            st.session_state["map_frame_manual"] = True
-            st.session_state["map_animation_last_tick"] = None
-
-    def pause_map_playback():
-        st.session_state["map_is_playing"] = False
-        st.session_state["map_frame_manual"] = True
-
-    if map_animation_mode:
-        st.button(
-            "⏸ 暫停" if st.session_state.get("map_is_playing", False) else "▶ 播放",
-            on_click=toggle_map_playback,
-            key="map_playback_button",
-            disabled=len(times) < 2,
-        )
-
-    if len(times) > 1:
-        map_frame_time = st.select_slider(
-            "地圖時間軸",
-            options=times,
-            format_func=lambda value: f"{value:%m/%d %H:%M}",
-            key="map_frame_time",
-            on_change=pause_map_playback,
-        )
-    else:
-        map_frame_time = times[0]
-        st.caption(f"資料只有一個時間點：{map_frame_time:%m/%d %H:%M}")
-
-    map_data = raw[
-        (raw["publishtime"] == map_frame_time)
-        & raw["aqi"].ge(aqi_min)
-        & raw["status"].isin(status_pick)
-    ]
     map_center = (23.7, 121.0)
     map_zoom = 6.4
-    location = st.session_state.get("nearby_location")
     highlighted_counties = st.session_state.get("nearby_counties", [])
     focused_county = st.session_state.get("map_focus_county")
     if highlighted_counties:
         map_center, map_zoom = county_view(highlighted_counties)
     if focused_county:
         map_center, map_zoom = county_view([focused_county])
-    if location:
-        with nearby_slot:
+
+    @st.fragment(run_every=5)
+    def render_map_playback():
+        if st.session_state.get("map_is_playing", False) and len(times) > 1:
+            last_tick = st.session_state.get("map_animation_last_tick")
+            if last_tick is None:
+                st.session_state["map_animation_last_tick"] = 0
+            else:
+                current_index = times.index(st.session_state["map_frame_time"])
+                next_index = (current_index + 1) % len(times)
+                st.session_state["map_frame_time"] = times[next_index]
+                st.session_state["map_animation_last_tick"] = last_tick + 1
+
+        def toggle_map_playback():
+            is_playing = st.session_state.get("map_is_playing", False)
+            st.session_state["map_is_playing"] = not is_playing
+            if not is_playing:
+                st.session_state["map_frame_manual"] = True
+                st.session_state["map_animation_last_tick"] = None
+
+        def pause_map_playback():
+            st.session_state["map_is_playing"] = False
+            st.session_state["map_frame_manual"] = True
+
+        if map_animation_mode:
+            st.button(
+                "⏸ 暫停" if st.session_state.get("map_is_playing", False) else "▶ 播放",
+                on_click=toggle_map_playback,
+                key="map_playback_button",
+                disabled=len(times) < 2,
+            )
+
+        if len(times) > 1:
+            map_frame_time = st.select_slider(
+                "地圖時間軸",
+                options=times,
+                format_func=lambda value: f"{value:%m/%d %H:%M}",
+                key="map_frame_time",
+                on_change=pause_map_playback,
+            )
+        else:
+            map_frame_time = times[0]
+            st.caption(f"資料只有一個時間點：{map_frame_time:%m/%d %H:%M}")
+
+        map_data = raw[
+            (raw["publishtime"] == map_frame_time)
+            & raw["aqi"].ge(aqi_min)
+            & raw["status"].isin(status_pick)
+        ]
+        location = st.session_state.get("nearby_location")
+        if location:
             lat, lon = location["latitude"], location["longitude"]
             nearby = nearest_stations(map_data, lat, lon)
-
             if nearby.empty:
                 st.info("目前條件下沒有可定位的測站，請調整 AQI 或狀態篩選。")
             else:
@@ -1325,23 +1289,25 @@ with tab_map:
                     use_container_width=True,
                 )
 
-    if focused_county:
-        st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
+        if focused_county:
+            st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
 
-    st.caption(
-        f"**{map_frame_time:%m/%d %H:%M}**　"
-        f"{LABELS[metric]}　測站 {len(map_data)}"
-    )
-    map_slot = st.empty()
-    draw_map(
-        map_data, metric, low, high, map_slot,
-        zoom=map_zoom,
-        center=map_center,
-        map_mode=map_mode,
-        highlighted_counties=highlighted_counties,
-        focused_county=focused_county,
-        selectable=not st.session_state.get("map_is_playing", False),
-    )
+        st.caption(
+            f"**{map_frame_time:%m/%d %H:%M}**　"
+            f"{LABELS[metric]}　測站 {len(map_data)}"
+        )
+        map_slot = st.empty()
+        draw_map(
+            map_data, metric, low, high, map_slot,
+            zoom=map_zoom,
+            center=map_center,
+            map_mode=map_mode,
+            highlighted_counties=highlighted_counties,
+            focused_county=focused_county,
+            selectable=not st.session_state.get("map_is_playing", False),
+        )
+
+    render_map_playback()
 
 
 # ---------- 趨勢 ----------
