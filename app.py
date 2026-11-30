@@ -400,29 +400,28 @@ def load_history(index_url: str):
     ]
 
     def fetch_file(file_url):
-        try:
-            file_response = requests.get(file_url, timeout=15)
-        except requests.RequestException as error:
-            raise RuntimeError("GitHub 歷史快照檔案無法連線。") from error
-        if file_response.status_code != 200:
-            raise RuntimeError("GitHub 歷史快照檔案回傳錯誤狀態。")
-        try:
-            payload = file_response.json()
-        except ValueError as error:
-            raise RuntimeError("GitHub 歷史快照檔案不是有效的 JSON。") from error
-        records = payload.get("records") if isinstance(payload, dict) else None
-        if not isinstance(records, list):
-            raise RuntimeError("GitHub 歷史快照檔案缺少 records 清單。")
-        return records
+        for _ in range(2):
+            try:
+                file_response = requests.get(file_url, timeout=15)
+                if file_response.status_code != 200:
+                    continue
+                payload = file_response.json()
+                records = payload.get("records") if isinstance(payload, dict) else None
+                if isinstance(records, list):
+                    return records
+            except (requests.RequestException, ValueError):
+                continue
+        return None
 
     with ThreadPoolExecutor(max_workers=8) as executor:
         record_groups = list(executor.map(fetch_file, download_urls))
-    records = [record for group in record_groups for record in group]
+    failed_files = sum(group is None for group in record_groups)
+    records = [record for group in record_groups if group for record in group]
     if not records:
-        return pd.DataFrame()
+        return pd.DataFrame(), failed_files, len(download_urls)
 
     df = clean(pd.DataFrame(records))
-    return deduplicate_observations(df)
+    return deduplicate_observations(df), failed_files, len(download_urls)
 
 
 def deduplicate_observations(data: pd.DataFrame, keep: str = "last") -> pd.DataFrame:
@@ -990,9 +989,13 @@ if current is None:
 else:
     history_warning = False
     try:
-        history = load_history(AQI_HISTORY_INDEX_URL)
+        history, failed_history_files, total_history_files = load_history(
+            AQI_HISTORY_INDEX_URL
+        )
     except Exception:
         history = pd.DataFrame()
+        failed_history_files = 0
+        total_history_files = 0
         history_warning = True
 
     if history.empty:
@@ -1009,7 +1012,16 @@ else:
         if last_good:
             st.warning("歷史快照目前無法提供，已沿用本次工作階段的歷史資料。")
         else:
-            st.warning("目前沒有可用的歷史快照，時間軸只顯示最新資料。")
+            st.warning(
+                "目前沒有可用的歷史快照，時間軸只顯示最新資料。"
+                if total_history_files == 0
+                else "GitHub 歷史快照目前無法下載，時間軸只顯示最新資料。"
+            )
+    elif failed_history_files:
+        st.warning(
+            f"{failed_history_files}/{total_history_files} 個歷史快照暫時無法下載，"
+            "時間軸仍顯示已成功載入的歷史資料。"
+        )
     st.session_state["_last_good_aqi"] = {
         "data": raw.copy(deep=True),
         "fetched": fetched,
