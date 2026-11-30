@@ -988,14 +988,21 @@ if current is None:
         st.stop()
 else:
     history_warning = False
+    history_failure_detail = None
     try:
         history, failed_history_files, total_history_files = load_history(
             AQI_HISTORY_INDEX_URL
         )
-    except Exception:
+    except Exception as error:
         history = pd.DataFrame()
         failed_history_files = 0
         total_history_files = 0
+        # Only show safe diagnostics; history requests contain no credentials.
+        history_failure_detail = (
+            str(error)[:160]
+            if isinstance(error, RuntimeError)
+            else type(error).__name__
+        )
         history_warning = True
 
     if history.empty:
@@ -1011,12 +1018,10 @@ else:
     if history_warning:
         if last_good:
             st.warning("歷史快照目前無法提供，已沿用本次工作階段的歷史資料。")
+        elif history_failure_detail:
+            st.warning(f"GitHub 歷史索引載入失敗：{history_failure_detail}")
         else:
-            st.warning(
-                "目前沒有可用的歷史快照，時間軸只顯示最新資料。"
-                if total_history_files == 0
-                else "GitHub 歷史快照目前無法下載，時間軸只顯示最新資料。"
-            )
+            st.warning("GitHub 歷史目錄目前沒有可用快照，時間軸只顯示最新資料。")
     elif failed_history_files:
         st.warning(
             f"{failed_history_files}/{total_history_files} 個歷史快照暫時無法下載，"
