@@ -6,6 +6,7 @@
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import json
+import time
 from html import escape
 from math import asin, cos, log, pi, radians, sin, sqrt, tan
 from pathlib import Path
@@ -60,117 +61,34 @@ location_component = st.components.v2.component(
     js="""
     export default function({ parentElement, setStateValue, data }) {
         const button = parentElement.querySelector("#locate");
-        button.disabled = false;
-        button.textContent = data?.located
-            ? "📍 已定位｜重新定位附近測站"
-            : "📍 定位並顯示附近測站";
-
-        const reportError = (message, code = null) => {
-            setStateValue("error", {message, code});
-            button.disabled = false;
-            button.textContent = "📍 重新定位附近測站";
-        };
-
+        if (data?.located) button.textContent = "📍 已定位｜重新定位附近測站";
         button.onclick = () => {
-            if (!window.isSecureContext) {
-                reportError("瀏覽器只允許在 HTTPS 安全連線中使用定位。", 0);
-                return;
-            }
             if (!navigator.geolocation) {
-                reportError("此瀏覽器不支援定位功能。", 0);
+                setStateValue("error", {message: "此瀏覽器不支援定位功能。"});
                 return;
             }
             button.disabled = true;
             button.textContent = "正在取得位置…";
-            try {
-                navigator.geolocation.getCurrentPosition(
-                    ({coords}) => {
-                        button.disabled = false;
-                        button.textContent = "📍 定位成功｜更新附近測站";
-                        setStateValue("error", null);
-                        setStateValue("location", {
-                            latitude: coords.latitude,
-                            longitude: coords.longitude,
-                            accuracy: coords.accuracy,
-                            requestedAt: Date.now()
-                        });
-                    },
-                    (error) => {
-                        const messages = {
-                            1: "定位權限遭拒，請在瀏覽器網址列或網站設定中允許此網站使用位置。",
-                            2: "裝置目前無法取得位置，請確認定位服務已開啟後重試。",
-                            3: "取得位置逾時，請稍後再試。",
-                        };
-                        reportError(messages[error.code] || "無法取得位置，請檢查瀏覽器定位設定後重試。", error.code);
-                    },
-                    {enableHighAccuracy: false, timeout: 20000, maximumAge: 300000}
-                );
-            } catch (error) {
-                reportError("瀏覽器無法啟動定位，請檢查網站權限後重試。", 0);
-            }
+            navigator.geolocation.getCurrentPosition(
+                ({coords}) => {
+                    setStateValue("location", {
+                        latitude: coords.latitude,
+                        longitude: coords.longitude,
+                        accuracy: coords.accuracy,
+                        requestedAt: Date.now()
+                    });
+                },
+                (error) => {
+                    setStateValue("error", {message: error.message});
+                    button.disabled = false;
+                    button.textContent = "📍 重新定位附近測站";
+                },
+                {enableHighAccuracy: false, timeout: 10000, maximumAge: 300000}
+            );
         };
     }
     """,
 )
-
-map_scroll_keeper = st.components.v2.component(
-    name="air_quality_map_scroll_keeper",
-    html="",
-    css=":host { display: none !important; }",
-    js="""
-    export default function({ data }) {
-        const key = "__airQualityMapScrollKeeper";
-        const keeper = window[key] || (window[key] = {
-            scrollY: window.scrollY,
-            userIntentUntil: 0,
-            userAction: 0,
-            listening: false,
-            restoring: false,
-        });
-
-        if (data?.mode === "watch" && !keeper.listening) {
-            const markUserIntent = () => {
-                keeper.userIntentUntil = Date.now() + 1200;
-                keeper.userAction += 1;
-            };
-            window.addEventListener("wheel", markUserIntent, {passive: true});
-            window.addEventListener("touchstart", markUserIntent, {passive: true});
-            window.addEventListener("pointerdown", markUserIntent, {passive: true});
-            window.addEventListener("keydown", (event) => {
-                if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) {
-                    markUserIntent();
-                }
-            });
-            window.addEventListener("scroll", () => {
-                if (!keeper.restoring && Date.now() <= keeper.userIntentUntil) {
-                    keeper.scrollY = window.scrollY;
-                }
-            }, {passive: true});
-            keeper.listening = true;
-        }
-
-        if (data?.mode === "restore") {
-            const savedScrollY = keeper.scrollY;
-            const userActionAtStart = keeper.userAction;
-            const restore = () => {
-                if (keeper.userAction !== userActionAtStart) return;
-                keeper.restoring = true;
-                window.scrollTo(0, savedScrollY);
-                requestAnimationFrame(() => {
-                    if (keeper.userAction === userActionAtStart) {
-                        window.scrollTo(0, savedScrollY);
-                    }
-                    keeper.restoring = false;
-                });
-            };
-            requestAnimationFrame(restore);
-            window.setTimeout(restore, 80);
-        }
-    };
-    """,
-)
-
-map_scroll_keeper(data={"mode": "watch"}, key="map_scroll_keeper_watch")
 
 ALIASES = {
     "pm2.5": "pm25",
@@ -887,7 +805,7 @@ refresh_mode = st.sidebar.selectbox(
     key="refresh_mode",
 )
 
-if refresh_mode == "整點更新" and not st.session_state.get("map_is_playing", False):
+if refresh_mode == "整點更新":
     now = datetime.now(ZoneInfo("Asia/Taipei"))
     interval_to_hour = (
         (60 - now.minute) * 60 - now.second
@@ -952,15 +870,50 @@ if missing:
     st.error(f"環境部 API 回傳資料缺少必要欄位：{missing}")
     st.stop()
 
-latest_time = raw["publishtime"].max()
-if pd.notna(latest_time):
-    window_start = latest_time - pd.Timedelta(hours=24)
-    raw = raw[raw["publishtime"].between(window_start, latest_time)].copy()
-
-
 metrics = [metric for metric in LABELS if metric in raw.columns]
 times = sorted(raw["publishtime"].dropna().unique())
 times = [pd.Timestamp(value) for value in times]
+
+# 定位完成後，記錄最近測站所在縣市及其相鄰縣市作為地圖的預設視野。
+locator_state = st.session_state.get("nearby_location_component")
+component_location = (
+    locator_state.get("location")
+    if isinstance(locator_state, dict)
+    else getattr(locator_state, "location", None)
+)
+if component_location:
+    st.session_state["nearby_location"] = component_location
+location = st.session_state.get("nearby_location")
+if location and times:
+    location_token = (
+        round(float(location["latitude"]), 4),
+        round(float(location["longitude"]), 4),
+        location.get("requestedAt"),
+    )
+    if location_token != st.session_state.get("applied_location_token"):
+        latest_sites = raw[raw["publishtime"] == times[-1]]
+        closest = nearest_stations(
+            latest_sites,
+            float(location["latitude"]),
+            float(location["longitude"]),
+        )
+        if not closest.empty:
+            anchor_county = str(closest.iloc[0]["county"])
+            nearby_counties = [
+                anchor_county,
+                *COUNTY_NEIGHBORS.get(anchor_county, []),
+            ]
+            available_counties = set(raw["county"].dropna().unique())
+            nearby_counties = sorted(
+                set(nearby_counties) & available_counties
+            )
+            st.session_state["nearby_anchor_county"] = anchor_county
+            st.session_state["nearby_counties"] = nearby_counties
+            st.session_state["applied_location_token"] = location_token
+            st.session_state["map_focus_county"] = None
+            st.session_state["map_selection_epoch"] = (
+                st.session_state.get("map_selection_epoch", 0) + 1
+            )
 
 # ---------- 側邊欄：篩選條件 ----------
 regions_all = [
@@ -1217,55 +1170,8 @@ with tab_map:
         )
     if st.session_state.get("nearby_location_error"):
         st.warning(
-            f"無法取得位置：{st.session_state['nearby_location_error']} "
-            "請確認瀏覽器定位權限或裝置定位服務，或繼續使用全台測站地圖。"
+            "無法取得位置。請確認瀏覽器已允許定位，或繼續使用全台測站地圖。"
         )
-
-    # 元件回傳座標後，立即找最近測站並更新地圖視野，不等待下一次整頁重跑。
-    location = st.session_state.get("nearby_location")
-    if location and times:
-        location_token = (
-            round(float(location["latitude"]), 4),
-            round(float(location["longitude"]), 4),
-            location.get("requestedAt"),
-        )
-        if location_token != st.session_state.get("applied_location_token"):
-            latest_sites = raw[raw["publishtime"] == times[-1]]
-            closest = nearest_stations(
-                latest_sites,
-                float(location["latitude"]),
-                float(location["longitude"]),
-            )
-            if not closest.empty:
-                anchor_county = str(closest.iloc[0]["county"])
-                nearby_counties = [
-                    anchor_county,
-                    *COUNTY_NEIGHBORS.get(anchor_county, []),
-                ]
-                available_counties = set(raw["county"].dropna().unique())
-                nearby_counties = sorted(
-                    set(nearby_counties) & available_counties
-                )
-                st.session_state["nearby_anchor_county"] = anchor_county
-                st.session_state["nearby_anchor_station"] = str(
-                    closest.iloc[0]["sitename"]
-                )
-                st.session_state["nearby_anchor_distance_km"] = float(
-                    closest.iloc[0]["距離（公里）"]
-                )
-                st.session_state["nearby_counties"] = nearby_counties
-                st.session_state["applied_location_token"] = location_token
-                st.session_state["map_focus_county"] = None
-                st.session_state["map_selection_epoch"] = (
-                    st.session_state.get("map_selection_epoch", 0) + 1
-                )
-        if st.session_state.get("nearby_anchor_county"):
-            st.caption(
-                "定位成功｜最近測站："
-                f"{st.session_state['nearby_anchor_county']} "
-                f"{st.session_state.get('nearby_anchor_station', '')}"
-                f"（約 {st.session_state.get('nearby_anchor_distance_km', 0):.1f} 公里）"
-            )
 
     map_mode = st.radio(
         "地圖樣式",
@@ -1274,45 +1180,14 @@ with tab_map:
         index=1,
         key="map_mode",
     )
-
-    map_animation_mode = st.toggle(
-        "動畫模式（關閉＝定格）",
-        value=False,
-        key="map_animation_mode",
-        help="關閉時定格在選擇的時間；開啟後可播放或暫停。",
-    )
-
-    if "map_frame_time" not in st.session_state:
-        st.session_state["map_frame_time"] = t_sel
-        st.session_state["map_frame_manual"] = False
-    elif "map_frame_manual" not in st.session_state:
-        st.session_state["map_frame_manual"] = False
-    elif st.session_state["map_frame_time"] not in times:
-        st.session_state["map_frame_time"] = times[-1]
-        st.session_state["map_frame_manual"] = False
-
-    if not st.session_state["map_frame_manual"]:
-        st.session_state["map_frame_time"] = t_sel
-
-    if not map_animation_mode:
-        st.session_state["map_is_playing"] = False
-
-    def toggle_map_playback():
-        is_playing = st.session_state.get("map_is_playing", False)
-        st.session_state["map_is_playing"] = not is_playing
-        st.session_state["map_frame_manual"] = True
-        st.session_state["map_animation_last_tick"] = None
-
-    if map_animation_mode:
-        st.button(
-            "⏸ 暫停" if st.session_state.get("map_is_playing", False) else "▶ 播放",
-            on_click=toggle_map_playback,
-            key="map_playback_button",
-            disabled=len(times) < 2,
-        )
-
+    map_data = raw[
+        (raw["publishtime"] == t_sel)
+        & raw["aqi"].ge(aqi_min)
+        & raw["status"].isin(status_pick)
+    ]
     map_center = (23.7, 121.0)
     map_zoom = 6.4
+    location = st.session_state.get("nearby_location")
     highlighted_counties = st.session_state.get("nearby_counties", [])
     focused_county = st.session_state.get("map_focus_county")
     if highlighted_counties:
@@ -1320,57 +1195,14 @@ with tab_map:
     if focused_county:
         map_center, map_zoom = county_view([focused_county])
 
-    fragment_interval = (
-        5
-        if map_animation_mode and st.session_state.get("map_is_playing", False)
-        else None
-    )
-
-    @st.fragment(run_every=fragment_interval)
+    @st.fragment
     def render_map_playback():
-        if st.session_state.get("map_is_playing", False) and len(times) > 1:
-            last_tick = st.session_state.get("map_animation_last_tick")
-            if last_tick is None:
-                st.session_state["map_animation_last_tick"] = 0
-            else:
-                current_index = times.index(st.session_state["map_frame_time"])
-                next_index = (current_index + 1) % len(times)
-                st.session_state["map_frame_time"] = times[next_index]
-                st.session_state["map_animation_last_tick"] = last_tick + 1
+        play = st.button(
+            "▶ 播放這段時間的地圖動畫",
+            key="map_playback_button",
+            disabled=len(times) < 2,
+        )
 
-            map_scroll_keeper(
-                data={
-                    "mode": "restore",
-                    "revision": st.session_state["map_animation_last_tick"],
-                },
-                key="map_scroll_keeper_restore",
-            )
-
-        def pause_map_playback():
-            was_playing = st.session_state.get("map_is_playing", False)
-            st.session_state["map_is_playing"] = False
-            st.session_state["map_frame_manual"] = True
-            if was_playing:
-                st.rerun()
-
-        if len(times) > 1:
-            map_frame_time = st.select_slider(
-                "地圖時間軸",
-                options=times,
-                format_func=lambda value: f"{value:%m/%d %H:%M}",
-                key="map_frame_time",
-                on_change=pause_map_playback,
-            )
-        else:
-            map_frame_time = times[0]
-            st.caption(f"資料只有一個時間點：{map_frame_time:%m/%d %H:%M}")
-
-        map_data = raw[
-            (raw["publishtime"] == map_frame_time)
-            & raw["aqi"].ge(aqi_min)
-            & raw["status"].isin(status_pick)
-        ]
-        location = st.session_state.get("nearby_location")
         if location:
             lat, lon = location["latitude"], location["longitude"]
             nearby = nearest_stations(map_data, lat, lon)
@@ -1401,20 +1233,40 @@ with tab_map:
         if focused_county:
             st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
 
-        st.caption(
-            f"**{map_frame_time:%m/%d %H:%M}**　"
-            f"{LABELS[metric]}　測站 {len(map_data)}"
-        )
+        caption_slot = st.empty()
+        caption_slot.caption(" ")
         map_slot = st.empty()
-        draw_map(
-            map_data, metric, low, high, map_slot,
-            zoom=map_zoom,
-            center=map_center,
-            map_mode=map_mode,
-            highlighted_counties=highlighted_counties,
-            focused_county=focused_county,
-            selectable=not st.session_state.get("map_is_playing", False),
-        )
+
+        if play:
+            for timestamp in times:
+                frame = raw[
+                    (raw["publishtime"] == timestamp)
+                    & raw["aqi"].ge(aqi_min)
+                    & raw["status"].isin(status_pick)
+                ]
+                caption_slot.markdown(
+                    f"**{timestamp:%m/%d %H:%M}**　"
+                    f"{LABELS[metric]}　測站 {len(frame)}"
+                )
+                draw_map(
+                    frame, metric, low, high, map_slot,
+                    zoom=map_zoom,
+                    center=map_center,
+                    map_mode=map_mode,
+                    highlighted_counties=highlighted_counties,
+                    focused_county=focused_county,
+                    selectable=False,
+                )
+                time.sleep(0.8)
+        else:
+            draw_map(
+                map_data, metric, low, high, map_slot,
+                zoom=map_zoom,
+                center=map_center,
+                map_mode=map_mode,
+                highlighted_counties=highlighted_counties,
+                focused_county=focused_county,
+            )
 
     render_map_playback()
 
@@ -1465,7 +1317,6 @@ with tab_trend:
                 values=metric1,
                 aggfunc="mean",
             )
-            line = line.reindex(times)
             st.line_chart(line)
         else:
             st.info("請至少選一個測站。")
@@ -1525,7 +1376,6 @@ with tab_trend:
         if area_data.empty:
             st.info(f"目前篩選條件下沒有可繪製的 {LABELS[metric2]} 資料。")
         else:
-            area_data = area_data.reindex(times)
             st.area_chart(area_data, stack=False)
 
 
@@ -1750,10 +1600,8 @@ with tab_station:
     )
 
     if show_metrics:
-        chart_data = (
-            one.set_index("publishtime")[show_metrics]
-            .reindex(times)
-            .rename(columns=LABELS)
+        chart_data = one.set_index("publishtime")[show_metrics].rename(
+            columns=LABELS
         )
         st.line_chart(chart_data)
 
@@ -1883,7 +1731,10 @@ with tab_station_time:
                 heatmap_data["縣市"] = heatmap_data["county"]
                 heatmap_data["AQI"] = heatmap_data["aqi"]
 
-                time_order = [value.strftime("%m/%d %H:%M") for value in times]
+                time_order = [
+                    value.strftime("%m/%d %H:%M")
+                    for value in sorted(heatmap_data["publishtime"].unique())
+                ]
                 heatmap = (
                     alt.Chart(heatmap_data)
                     .mark_rect(stroke="white", strokeWidth=0.4)
@@ -1891,7 +1742,6 @@ with tab_station_time:
                         x=alt.X(
                             "時間:O",
                             sort=time_order,
-                            scale=alt.Scale(domain=time_order),
                             title="發布時間",
                             axis=alt.Axis(labelAngle=-45),
                         ),
