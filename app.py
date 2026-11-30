@@ -49,10 +49,12 @@ location_component = st.components.v2.component(
         border: 1px solid var(--st-primary-color);
         border-radius: 0.5rem;
         padding: 0.45rem 0.8rem;
-        color: var(--st-primary-color);
-        background: var(--st-background-color);
+        color: white;
+        background: var(--st-primary-color);
         font: inherit;
+        font-weight: 650;
         cursor: pointer;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, .12);
     }
     button:disabled { opacity: 0.65; cursor: wait; }
     """,
@@ -1169,22 +1171,39 @@ keep = base["aqi"].ge(aqi_min) & base["status"].isin(status_pick)
 filtered = base[keep]
 snap = filtered[filtered["publishtime"] == t_sel]
 
+# Keep the first-page summary independent from visual AQI/status filters.
+summary_base = base
+nearby_station_names = set()
+nearby_latest = pd.DataFrame()
+if location:
+    nearby_latest = nearest_stations(
+        raw[raw["publishtime"] == times[-1]],
+        float(location["latitude"]),
+        float(location["longitude"]),
+    ).head(5)
+    nearby_station_names = set(nearby_latest["station"].dropna())
+    if nearby_station_names:
+        summary_base = raw[raw["station"].isin(nearby_station_names)]
+summary_snap = summary_base[
+    (summary_base["publishtime"] == t_sel) & summary_base["aqi"].notna()
+]
+
 aqi_low, aqi_high = raw["aqi"].min(), raw["aqi"].max()
 
 
 # ---------- 標題與指標 ----------
-if snap.empty:
+if summary_snap.empty:
     st.warning("目前篩選條件下沒有測站，請放寬側邊欄的條件。")
     st.stop()
 
 idx = times.index(t_sel)
-prev = (
-    filtered[filtered["publishtime"] == times[idx - 1]]["aqi"].mean()
+summary_prev = (
+    summary_base[summary_base["publishtime"] == times[idx - 1]]["aqi"].mean()
     if idx > 0
     else None
 )
-current_aqi = snap["aqi"].mean()
-worst = snap.loc[snap["aqi"].idxmax()]
+current_aqi = summary_snap["aqi"].mean()
+worst = summary_snap.loc[summary_snap["aqi"].idxmax()]
 aqi_category = next(
     (
         category
@@ -1197,18 +1216,25 @@ hero_aqi_color = "#" + "".join(
     f"{channel:02x}" for channel in rgb_for("aqi", current_aqi, 0, 0)
 )
 
-location_scope_note = ""
-if st.session_state.get("nearby_anchor_county"):
-    scope_label = f"{st.session_state['nearby_anchor_county']}周邊"
-    location_scope_note = (
-        f"｜定位周邊：{st.session_state['nearby_anchor_county']}及相鄰縣市"
-    )
+if nearby_station_names:
+    scope_label = "裝置定位附近"
 elif set(county_pick) == set(raw["county"].dropna().unique()):
     scope_label = "全台測站"
 else:
     scope_label = f"{len(county_pick)} 個縣市"
 highest_station_label = (
-    "附近最高測站" if st.session_state.get("nearby_anchor_county") else "最高測站"
+    "附近最高測站" if nearby_station_names else "最高測站"
+)
+summary_station_count = (
+    f"{len(summary_snap)} / {len(nearby_station_names)} 個最近測站"
+    if nearby_station_names
+    else f"{len(summary_snap)} / {base[base['publishtime'] == t_sel].shape[0]} 個測站"
+)
+risk_metric_label = (
+    "最近測站 AQI > 100" if nearby_station_names else "AQI > 100 測站"
+)
+change_metric_label = (
+    "附近 AQI 變化" if nearby_station_names else "整體 AQI 變化"
 )
 st.html(
     f"""
@@ -1322,7 +1348,7 @@ st.html(
         <p class="aqi-hero__subtitle">{escape(advice(current_aqi))}</p>
         <div class="aqi-hero__summary">
           <div><small>{highest_station_label}</small><strong>{escape(str(worst['sitename']))}　AQI {worst['aqi']:.0f}</strong></div>
-          <div><small>符合條件測站</small><strong>{len(snap)} / {base[base['publishtime'] == t_sel].shape[0]}{escape(location_scope_note)}</strong></div>
+          <div><small>統計測站</small><strong>{escape(summary_station_count)}</strong></div>
         </div>
         <div class="aqi-hero__meta">{escape(source_note)} · 抓取 {fetched:%Y/%m/%d %H:%M:%S} · 測站資料 {t_sel:%Y/%m/%d %H:%M}</div>
       </div>
@@ -1331,21 +1357,74 @@ st.html(
     width="stretch",
 )
 
-k1, k2, k3 = st.columns(3)
+location_result = location_component(
+    data={"located": bool(st.session_state.get("nearby_location"))},
+    default={"location": None, "error": None},
+    on_location_change=lambda: None,
+    on_error_change=lambda: None,
+    key="nearby_device_location_component",
+)
+if location_result.location:
+    st.session_state["nearby_location"] = location_result.location
+    st.session_state.pop("nearby_location_error", None)
+if location_result.error:
+    st.session_state["nearby_location_error"] = location_result.error.get(
+        "message", "無法取得定位。"
+    )
+if st.session_state.get("nearby_location_error"):
+    st.warning(f"無法取得位置：{st.session_state['nearby_location_error']}")
+
+location = st.session_state.get("nearby_location")
+if location:
+    nearby_latest = nearest_stations(
+        raw[raw["publishtime"] == times[-1]],
+        float(location["latitude"]),
+        float(location["longitude"]),
+    ).head(5)
+    if nearby_latest.empty:
+        st.info("已取得裝置位置，但最新資料中沒有可計算距離的測站座標。")
+    else:
+        accuracy = location.get("accuracy")
+        location_note = (
+            f"裝置定位精度約 {accuracy:.0f} 公尺"
+            if accuracy is not None
+            else "使用裝置定位"
+        )
+        st.caption(
+            f"📍 最近的五個測站 · {location_note} · "
+            f"資料時間 {times[-1]:%m/%d %H:%M}"
+        )
+        nearby_display = nearby_latest.copy()
+        nearby_display["距離（公里）"] = nearby_display["距離（公里）"].round(1)
+        st.dataframe(
+            nearby_display[
+                ["county", "sitename", "距離（公里）", "aqi", "status"]
+            ].rename(
+                columns={
+                    "county": "縣市",
+                    "sitename": "測站",
+                    "aqi": "AQI",
+                    "status": "狀態",
+                }
+            ),
+            hide_index=True,
+            use_container_width=True,
+        )
+else:
+    st.caption("按「裝置定位並顯示附近測站」，查看離你最近的空品觀測站。")
+
+k1, k2 = st.columns(2)
 k1.metric(
-    "整體 AQI 變化",
-    "無前一時段" if prev is None or pd.isna(prev) else f"{current_aqi - prev:+.1f}",
-    help="目前篩選範圍內的 AQI 平均值，相較前一個資料時段的變化。",
+    change_metric_label,
+    "無前一時段"
+    if summary_prev is None or pd.isna(summary_prev)
+    else f"{current_aqi - summary_prev:+.1f}",
+    help="目前地區或附近測站的 AQI 平均值，相較前一個資料時段；不受 AQI 篩選影響。",
 )
 k2.metric(
-    "AQI > 100 測站",
-    int((snap["aqi"] > 100).sum()),
-    help="目前篩選範圍內 AQI 超過 100 的測站數。",
-)
-k3.metric(
-    "空氣良好比例",
-    f"{(snap['aqi'] <= 50).mean() * 100:.0f}%",
-    help="目前篩選範圍內 AQI 不高於 50 的測站比例。",
+    risk_metric_label,
+    int((summary_snap["aqi"] > 100).sum()),
+    help="目前地區或最近五個測站中，AQI 超過 100 的測站數；不受 AQI 篩選影響。",
 )
 
 
@@ -1365,67 +1444,8 @@ with tab_analysis:
 # ---------- 地圖 ----------
 with tab_map:
     st.caption(
-        "先看目前各地測站，再用裝置定位查看附近空品；歷史變化可在「歷史變化」分頁查詢。"
+        "地圖依目前選取時間與 AQI 篩選顯示測站；定位附近摘要固定列在頁面上方。"
     )
-
-    location_result = location_component(
-        data={"located": bool(st.session_state.get("nearby_location"))},
-        default={"location": None, "error": None},
-        on_location_change=lambda: None,
-        on_error_change=lambda: None,
-        key="nearby_device_location_component",
-    )
-    if location_result.location:
-        st.session_state["nearby_location"] = location_result.location
-        st.session_state.pop("nearby_location_error", None)
-    if location_result.error:
-        st.session_state["nearby_location_error"] = location_result.error.get(
-            "message", "無法取得定位。"
-        )
-    if st.session_state.get("nearby_location_error"):
-        st.warning(
-            f"無法取得位置：{st.session_state['nearby_location_error']} "
-            "請稍後重試，或繼續使用全台測站地圖。"
-        )
-
-    location = st.session_state.get("nearby_location")
-    if location and times:
-        latest_sites = raw[raw["publishtime"] == times[-1]]
-        nearby_latest = nearest_stations(
-            latest_sites,
-            float(location["latitude"]),
-            float(location["longitude"]),
-        ).head(5)
-        if nearby_latest.empty:
-            st.info("已取得位置，但最新資料中沒有可計算距離的測站座標。")
-        else:
-            st.subheader("📍 你附近的五個測站")
-            accuracy = location.get("accuracy")
-            location_note = (
-                f"裝置定位，瀏覽器回報精度約 {accuracy:.0f} 公尺"
-                if accuracy is not None
-                else "裝置定位"
-            )
-            st.caption(
-                f"{location_note}；依最新資料時間 "
-                f"{times[-1]:%m/%d %H:%M} 計算，未受 AQI 篩選影響。"
-            )
-            nearby_display = nearby_latest.copy()
-            nearby_display["距離（公里）"] = nearby_display["距離（公里）"].round(1)
-            st.dataframe(
-                nearby_display[
-                    ["county", "sitename", "距離（公里）", "aqi", "status"]
-                ].rename(
-                    columns={
-                        "county": "縣市",
-                        "sitename": "測站",
-                        "aqi": "AQI",
-                        "status": "狀態",
-                    }
-                ),
-                hide_index=True,
-                use_container_width=True,
-            )
 
     st.caption("AQI 色階：")
     render_aqi_legend()
@@ -1444,23 +1464,30 @@ with tab_map:
         "可拖曳平移、滾輪縮放，點縣市聚焦。"
     )
     map_scroll_keeper(data={"mode": "restore", "revision": str(t_sel)}, key="map_scroll_keeper_restore")
+    map_counties = set(county_pick)
+    if highlighted_counties:
+        map_counties &= set(highlighted_counties)
     map_data = raw[
-        (raw["publishtime"] == t_sel)
+        raw["county"].isin(map_counties)
+        & (raw["publishtime"] == t_sel)
         & raw["aqi"].ge(aqi_min)
         & raw["status"].isin(status_pick)
     ]
-    draw_map(
-        map_data,
-        "aqi",
-        aqi_low,
-        aqi_high,
-        st.empty(),
-        zoom=map_zoom,
-        center=map_center,
-        highlighted_counties=highlighted_counties,
-        focused_county=focused_county,
-        selectable=True,
-    )
+    if map_data.empty:
+        st.info("目前地區、時間與 AQI 篩選條件下沒有符合的測站。")
+    else:
+        draw_map(
+            map_data,
+            "aqi",
+            aqi_low,
+            aqi_high,
+            st.empty(),
+            zoom=map_zoom,
+            center=map_center,
+            highlighted_counties=highlighted_counties,
+            focused_county=focused_county,
+            selectable=True,
+        )
 
 
 # ---------- 趨勢 ----------
@@ -1844,12 +1871,16 @@ with tab_cmp:
 
 # ---------- 單一測站 ----------
 with tab_station:
-    names = sorted(base["station"].unique())
+    station_base = summary_base if nearby_station_names else base
+    names = sorted(station_base["station"].unique())
     default_index = names.index(worst["station"]) if worst["station"] in names else 0
     location = st.session_state.get("nearby_location")
     if location:
         nearest_current = nearest_stations(
-            snap[snap["station"].isin(names)],
+            station_base[
+                (station_base["publishtime"] == t_sel)
+                & station_base["station"].isin(names)
+            ],
             location["latitude"],
             location["longitude"],
         )
@@ -1862,7 +1893,7 @@ with tab_station:
         index=default_index,
     )
 
-    one = base[base["station"] == station].sort_values("publishtime")
+    one = station_base[station_base["station"] == station].sort_values("publishtime")
     current_station = one[one["publishtime"] == t_sel]
 
     if current_station.empty:
