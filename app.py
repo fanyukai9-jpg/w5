@@ -67,7 +67,7 @@ location_component = st.components.v2.component(
             const messages = {
                 1: "定位權限遭拒，請確認瀏覽器允許此網站取得位置。",
                 2: "瀏覽器仍無法取得裝置座標。",
-                3: "定位逾時，請稍後重試。",
+                3: "瀏覽器未在期限內提供座標；請用 Safari 或 Chrome 直接開啟頁面後重試。",
             };
             setStateValue("error", {
                 message: messages[error.code] || error.message || "無法取得位置。",
@@ -100,11 +100,11 @@ location_component = st.components.v2.component(
                 savePosition,
                 (error) => {
                     if (error.code === 2 || error.code === 3) {
-                        button.textContent = "正在以高精度重新定位…";
+                        button.textContent = "正在延長時間重新定位…";
                         navigator.geolocation.getCurrentPosition(
                             savePosition,
                             reportError,
-                            {enableHighAccuracy: true, timeout: 30000, maximumAge: 0}
+                            {enableHighAccuracy: false, timeout: 30000, maximumAge: 0}
                         );
                     } else {
                         reportError(error);
