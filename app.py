@@ -1122,12 +1122,15 @@ if st.session_state.get("refresh_mode") in {
     "每 1 分鐘更新",
 }:
     st.session_state["refresh_mode"] = "每 15 分鐘更新"
-refresh_mode = st.sidebar.selectbox(
-    "資料更新",
-    ["手動更新", "每 15 分鐘更新"],
-    index=1,
-    key="refresh_mode",
-)
+with st.sidebar.expander("資料更新", expanded=False):
+    refresh_mode = st.selectbox(
+        "更新頻率",
+        ["手動更新", "每 15 分鐘更新"],
+        index=1,
+        key="refresh_mode",
+    )
+    follow_latest = st.toggle("自動跟隨最新資料時間", value=True)
+    refresh_requested = st.button("🔄 立即更新資料", use_container_width=True)
 
 if refresh_mode == "每 15 分鐘更新":
     st_autorefresh(
@@ -1135,9 +1138,7 @@ if refresh_mode == "每 15 分鐘更新":
         key="aqi_15_minute_refresh",
     )
 
-follow_latest = st.sidebar.toggle("自動跟隨最新資料時間", value=True)
-
-if st.sidebar.button("🔄 重新抓取"):
+if refresh_requested:
     load_live.clear()
     load_snapshot.clear()
     load_history.clear()
@@ -1323,25 +1324,26 @@ county_opts = sorted(
 )
 previous_regions = st.session_state.get("_last_region_filter")
 if previous_regions is not None and set(previous_regions) != set(region_pick):
-    st.session_state["county_filter"] = county_opts
+    st.session_state["county_filter"] = []
 st.session_state["_last_region_filter"] = list(region_pick)
 if "county_filter" not in st.session_state:
-    st.session_state["county_filter"] = county_opts
+    st.session_state["county_filter"] = []
+else:
+    selected_counties = [
+        county
+        for county in st.session_state["county_filter"]
+        if county in county_opts
+    ]
+    if set(selected_counties) == set(county_opts):
+        selected_counties = []
+    st.session_state["county_filter"] = selected_counties
 
-county_pick = st.sidebar.multiselect(
-    "縣市",
+selected_counties = st.sidebar.multiselect(
+    "指定縣市（留空顯示所選區域全部）",
     county_opts,
     key="county_filter",
 )
-
-if st.session_state.get("rank_metric") not in metrics:
-    st.session_state["rank_metric"] = metrics[0]
-metric = st.sidebar.selectbox(
-    "排名指標",
-    metrics,
-    format_func=LABELS.get,
-    key="rank_metric",
-)
+county_pick = selected_counties or county_opts
 
 if follow_latest:
     t_sel = times[-1]
@@ -1365,12 +1367,6 @@ aqi_max = max(1, ceil(float(raw["aqi"].max())))
 st.session_state["aqi_min"] = min(
     aqi_max, max(0, int(st.session_state.get("aqi_min", 0)))
 )
-aqi_min = st.sidebar.slider(
-    "只顯示 AQI ≥",
-    0,
-    aqi_max,
-    key="aqi_min",
-)
 
 status_opts = [
     status
@@ -1384,11 +1380,20 @@ else:
         status for status in st.session_state["status_filter"] if status in status_opts
     ]
 
-status_pick = st.sidebar.multiselect(
-    "空氣品質狀態",
-    status_opts,
-    key="status_filter",
-)
+with st.sidebar.expander("進階篩選", expanded=False):
+    aqi_min = st.slider(
+        "最低 AQI",
+        0,
+        aqi_max,
+        key="aqi_min",
+        help="套用到整頁圖表與摘要。",
+    )
+    status_pick = st.multiselect(
+        "空氣品質狀態",
+        status_opts,
+        key="status_filter",
+        help="套用到整頁圖表與摘要。",
+    )
 
 
 base = raw[raw["county"].isin(county_pick)]
@@ -2053,6 +2058,15 @@ with tab_cmp:
                 "全台空品狀態分布",
             ],
         )
+        if bar_content == "平均 AQI 排名":
+            if st.session_state.get("rank_metric") not in metrics:
+                st.session_state["rank_metric"] = metrics[0]
+            rank_metric = st.selectbox(
+                "排名指標",
+                metrics,
+                format_func=LABELS.get,
+                key="rank_metric",
+            )
         bar_orientation = st.radio(
             "長條方向",
             ["直向", "橫向"],
@@ -2076,7 +2090,7 @@ with tab_cmp:
                 ["高 → 低", "低 → 高"],
                 horizontal=True,
             )
-            rank = snap.groupby(group_column)[metric].mean().sort_values(
+            rank = snap.groupby(group_column)[rank_metric].mean().sort_values(
                 ascending=(order == "低 → 高")
             )
             count = top_n_slider("顯示前幾名", len(rank), "aqi_rank_count")
