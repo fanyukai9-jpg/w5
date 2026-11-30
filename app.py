@@ -5,10 +5,12 @@
 
 import base64
 import json
+import os
 from html import escape
 from math import asin, cos, log, pi, radians, sin, sqrt, tan
 from pathlib import Path
 from datetime import datetime
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
@@ -251,12 +253,58 @@ def load_live(api_key: str):
     return df, datetime.now(ZoneInfo("Asia/Taipei"))
 
 
+@st.cache_data(ttl=900, show_spinner="從 Firebase Storage 載入空品資料…")
+def load_stored(url: str):
+    """從 Firebase Storage 讀取每小時更新的資料快照。"""
+    response = requests.get(url, timeout=15)
+    if response.status_code == 404:
+        raise FileNotFoundError("Firebase Storage 尚未建立空品資料快照。")
+    if response.status_code != 200:
+        raise RuntimeError(
+            f"Firebase Storage 回傳 HTTP {response.status_code}，請確認資料檔與讀取規則。"
+        )
+
+    try:
+        payload = response.json()
+    except ValueError as error:
+        raise RuntimeError("Firebase Storage 的資料檔不是有效的 JSON。") from error
+
+    records = payload.get("records") if isinstance(payload, dict) else None
+    fetched_at = payload.get("fetched_at") if isinstance(payload, dict) else None
+    if not isinstance(records, list) or not records or not fetched_at:
+        raise RuntimeError("Firebase Storage 的資料檔缺少 records 或 fetched_at。")
+
+    df = clean(pd.DataFrame(records))
+    keys = [column for column in ("siteid", "publishtime") if column in df.columns]
+    if keys:
+        df = df.drop_duplicates(keys)
+
+    fetched = datetime.fromisoformat(str(fetched_at))
+    if fetched.tzinfo is None:
+        fetched = fetched.replace(tzinfo=ZoneInfo("Asia/Taipei"))
+    return df, fetched.astimezone(ZoneInfo("Asia/Taipei"))
+
+
 def secret_key() -> str:
     """讀取 Streamlit secrets 裡的環境部 API 金鑰。"""
     try:
         return st.secrets.get("MOENV_API_KEY", "")
     except Exception:
         return ""
+
+
+def firebase_aqi_url() -> str:
+    """組合 Firebase Storage 公開資料檔的下載網址。"""
+    try:
+        bucket = st.secrets.get("FIREBASE_STORAGE_BUCKET", "")
+    except Exception:
+        bucket = ""
+    bucket = bucket or os.getenv("FIREBASE_STORAGE_BUCKET", "")
+    if not bucket:
+        return ""
+    object_path = "aqi/current.json"
+    encoded_path = quote(object_path, safe="")
+    return f"https://firebasestorage.googleapis.com/v0/b/{bucket}/o/{encoded_path}?alt=media"
 
 
 def rgb_for(metric: str, value: float, low: float, high: float):
@@ -736,7 +784,8 @@ def nearest_stations(data: pd.DataFrame, latitude: float, longitude: float):
 # ---------- 側邊欄：資料來源與即時更新 ----------
 st.sidebar.title("🌫️ 空品監測條件")
 api_key = secret_key()
-if not api_key:
+storage_url = firebase_aqi_url()
+if not storage_url and not api_key:
     st.error("尚未設定環境部 API 金鑰，請管理者在 Streamlit Cloud 的 Secrets 設定 MOENV_API_KEY。")
     st.stop()
 
@@ -748,7 +797,7 @@ refresh_mode = st.sidebar.selectbox(
 )
 
 if refresh_mode == "整點更新":
-    now = datetime.now()
+    now = datetime.now(ZoneInfo("Asia/Taipei"))
     interval_to_hour = (
         (60 - now.minute) * 60 - now.second
     ) * 1000 - now.microsecond // 1000 + 15_000
@@ -761,15 +810,26 @@ follow_latest = st.sidebar.toggle("自動跟隨最新資料時間", value=True)
 
 if st.sidebar.button("🔄 重新抓取"):
     load_live.clear()
+    load_stored.clear()
 
 try:
-    raw, fetched = load_live(api_key)
-    source_note = f"即時 API（台灣時間 {fetched:%H:%M} 抓取）"
+    if storage_url:
+        try:
+            raw, fetched = load_stored(storage_url)
+            source_note = f"Firebase Storage（台灣時間 {fetched:%H:%M} 抓取）"
+        except FileNotFoundError:
+            if not api_key:
+                raise
+            raw, fetched = load_live(api_key)
+            source_note = f"即時 API（等待 Firebase 首次更新；台灣時間 {fetched:%H:%M} 抓取）"
+    else:
+        raw, fetched = load_live(api_key)
+        source_note = f"即時 API（台灣時間 {fetched:%H:%M} 抓取）"
 except requests.exceptions.Timeout:
-    st.error("環境部 API 連線逾時，無法取得即時資料。請稍後按「重新抓取」。")
+    st.error("資料來源連線逾時，無法取得最新資料。請稍後按「重新抓取」。")
     st.stop()
 except Exception as error:
-    st.error(f"環境部 API 暫時無法取得資料（{type(error).__name__}）。請稍後按「重新抓取」。")
+    st.error(f"資料來源暫時無法取得資料（{type(error).__name__}）。請稍後按「重新抓取」。")
     st.stop()
 
 
