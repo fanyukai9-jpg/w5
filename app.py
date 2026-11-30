@@ -1112,8 +1112,8 @@ def top_n_slider(label: str, total: int, key: str) -> int:
     return st.slider(label, 1, maximum, key=key)
 
 
-# ---------- 側邊欄：資料來源與即時更新 ----------
-st.sidebar.title("🌫️ 空品監測條件")
+# ---------- 側邊欄：資料來源與篩選 ----------
+st.sidebar.title("🌫️ 地區與空品篩選")
 api_key = secret_key()
 
 if st.session_state.get("refresh_mode") in {
@@ -1129,7 +1129,6 @@ with st.sidebar.expander("資料更新", expanded=False):
         index=1,
         key="refresh_mode",
     )
-    follow_latest = st.toggle("自動跟隨最新資料時間", value=True)
     refresh_requested = st.button("🔄 立即更新資料", use_container_width=True)
 
 if refresh_mode == "每 15 分鐘更新":
@@ -1213,13 +1212,19 @@ calendar_date_state = min(
     max(earliest_calendar_date, calendar_date_state),
 )
 st.session_state["data_calendar_date"] = calendar_date_state
-selected_date = st.sidebar.date_input(
-    "查詢日期",
-    min_value=earliest_calendar_date,
-    max_value=latest_current_date,
-    key="data_calendar_date",
-    help="選擇日期後，地圖、摘要和圖表都會依該日期篩選。選到較早日期時會載入歷史資料。",
-)
+with st.container(border=True):
+    st.markdown("#### 查詢日期與時間")
+    date_column, time_column, latest_column = st.columns(
+        [1, 1, 0.62], vertical_alignment="bottom"
+    )
+    selected_date = date_column.date_input(
+        "日期",
+        min_value=earliest_calendar_date,
+        max_value=latest_current_date,
+        key="data_calendar_date",
+    )
+    time_control = time_column.empty()
+    latest_control = latest_column.empty()
 
 current_earliest_date = pd.Timestamp(current_times[0]).date()
 date_needs_history = selected_date < current_earliest_date
@@ -1384,23 +1389,34 @@ county_pick = selected_counties or county_opts
 
 date_times = [value for value in times if value.date() == selected_date]
 if not date_times:
-    st.error(f"{selected_date:%Y/%m/%d} 沒有可用的測站資料，請換一天搜尋。")
+    st.warning(f"{selected_date:%Y/%m/%d} 沒有測站資料，請在日曆選擇其他日期。")
     st.stop()
 
-auto_follow_time = follow_latest and selected_date == latest_current_date
-if auto_follow_time:
+if st.session_state.get("data_time_selection") not in date_times:
     st.session_state["data_time_selection"] = date_times[-1]
-elif st.session_state.get("data_time_selection") not in date_times:
-    st.session_state["data_time_selection"] = date_times[-1]
-t_sel = st.sidebar.selectbox(
-    "當日時刻",
+t_sel = time_control.selectbox(
+    "時刻",
     options=date_times,
     format_func=lambda value: f"{value:%H:%M}",
     key="data_time_selection",
-    disabled=auto_follow_time,
-    help="關閉「自動跟隨最新資料時間」後，可選擇該日其他時刻。",
 )
-st.sidebar.caption(f"已篩選：{selected_date:%Y/%m/%d} · {t_sel:%H:%M}")
+
+
+def return_to_latest_data(latest_date, latest_time):
+    st.session_state["data_calendar_date"] = latest_date
+    st.session_state["data_time_selection"] = latest_time
+
+
+latest_control.button(
+    "回到最新",
+    use_container_width=True,
+    disabled=(selected_date == latest_current_date and t_sel == latest_current_time),
+    on_click=return_to_latest_data,
+    args=(latest_current_date, latest_current_time),
+)
+st.caption(
+    f"顯示 {t_sel:%Y/%m/%d %H:%M} · 當日 {len(date_times)} 個可選時刻"
+)
 
 aqi_max = max(1, ceil(float(raw["aqi"].max())))
 st.session_state["aqi_min"] = min(
@@ -1960,7 +1976,7 @@ with tab_history_compare:
     render_history_load_prompt("load_history_from_comparison")
     st.subheader("現在和過去相比，空氣品質有什麼變化？")
     st.caption(
-        "比較時間採用側欄目前選取的資料時間；基準時間可選有資料的任一較早時段。"
+        "比較時間採用上方選取的資料時間；基準時間可選有資料的較早時段。"
         "AQI 差異為目前減去基準，正值代表惡化，負值代表改善。"
     )
     comparison_times = [value for value in times if value < t_sel]
