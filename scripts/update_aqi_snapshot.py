@@ -128,9 +128,11 @@ def iter_months(start, end):
 def fetch_history(api_key, start, end):
     """Load all hourly AQI records in the window from the historical dataset."""
     records = []
+    # Include the boundary even if the API applies GR as a strict comparison.
+    filter_start = start - timedelta(seconds=1)
     filters = (
         "datacreationdate,GR,"
-        f"{start.strftime('%Y-%m-%d %H:%M:%S')}|"
+        f"{filter_start.strftime('%Y-%m-%d %H:%M:%S')}|"
         "datacreationdate,LE,"
         f"{end.strftime('%Y-%m-%d %H:%M:%S')}"
     )
