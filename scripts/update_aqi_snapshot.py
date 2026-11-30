@@ -230,9 +230,23 @@ def main(output_dir):
         save_snapshot(history_file, hour_snapshot)
 
     retained = prune_history(history_dir, now)
+    combined_history = []
+    for history_file in sorted(history_dir.glob("*.json")):
+        try:
+            history_snapshot = json.loads(history_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        file_records = history_snapshot.get("records")
+        if isinstance(file_records, list):
+            combined_history.extend(file_records)
+    save_snapshot(
+        output_dir / "history.json",
+        {"fetched_at": fetched_at, "records": combined_history},
+    )
     print(
         f"Saved {len(records)} current records and backfilled "
-        f"{len(grouped)} hourly snapshots; retained {retained} snapshots."
+        f"{len(grouped)} hourly snapshots; retained {retained} snapshots "
+        f"({len(combined_history)} history records)."
     )
 
 

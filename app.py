@@ -4,7 +4,6 @@
 """
 
 import base64
-from concurrent.futures import ThreadPoolExecutor
 import json
 from html import escape
 from math import asin, ceil, cos, log, pi, radians, sin, sqrt, tan
@@ -26,9 +25,7 @@ except ImportError:  # 沒有 pydeck 就退回 st.map
 API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_432"
 AQI_SNAPSHOT_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/current.json"
 AQI_VIDEO_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/aqi-timeline.mp4"
-AQI_HISTORY_INDEX_URL = (
-    "https://api.github.com/repos/fanyukai9-jpg/w5/contents/history?ref=aqi-data"
-)
+AQI_HISTORY_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/history.json"
 HERO_IMAGE_PATH = Path(__file__).with_name("assets") / "clouds.jpg"
 
 st.set_page_config(
@@ -377,51 +374,23 @@ def load_aqi_video(url: str) -> bytes:
 
 
 @st.cache_data(ttl=900, show_spinner="載入空品歷史快照…")
-def load_history(index_url: str):
-    """Load the rolling hourly snapshots stored on the GitHub data branch."""
-    response = requests.get(index_url, timeout=15)
+def load_history(url: str):
+    """Load the consolidated rolling history without GitHub API rate limits."""
+    response = requests.get(url, timeout=30)
     if response.status_code != 200:
-        raise RuntimeError(
-            f"GitHub 歷史快照清單回傳 HTTP {response.status_code}。"
-        )
+        raise RuntimeError(f"GitHub 歷史快照回傳 HTTP {response.status_code}。")
     try:
-        entries = response.json()
+        payload = response.json()
     except ValueError as error:
-        raise RuntimeError("GitHub 歷史快照清單不是有效的 JSON。") from error
-    if not isinstance(entries, list):
-        raise RuntimeError("GitHub 歷史快照清單格式錯誤。")
-
-    download_urls = [
-        entry["download_url"]
-        for entry in entries
-        if isinstance(entry, dict)
-        and str(entry.get("name", "")).endswith(".json")
-        and entry.get("download_url")
-    ]
-
-    def fetch_file(file_url):
-        for _ in range(2):
-            try:
-                file_response = requests.get(file_url, timeout=15)
-                if file_response.status_code != 200:
-                    continue
-                payload = file_response.json()
-                records = payload.get("records") if isinstance(payload, dict) else None
-                if isinstance(records, list):
-                    return records
-            except (requests.RequestException, ValueError):
-                continue
-        return None
-
-    with ThreadPoolExecutor(max_workers=8) as executor:
-        record_groups = list(executor.map(fetch_file, download_urls))
-    failed_files = sum(group is None for group in record_groups)
-    records = [record for group in record_groups if group for record in group]
+        raise RuntimeError("GitHub 歷史快照不是有效的 JSON。") from error
+    records = payload.get("records") if isinstance(payload, dict) else None
+    if not isinstance(records, list):
+        raise RuntimeError("GitHub 歷史快照格式錯誤。")
     if not records:
-        return pd.DataFrame(), failed_files, len(download_urls)
+        return pd.DataFrame()
 
     df = clean(pd.DataFrame(records))
-    return deduplicate_observations(df), failed_files, len(download_urls)
+    return deduplicate_observations(df)
 
 
 def deduplicate_observations(data: pd.DataFrame, keep: str = "last") -> pd.DataFrame:
@@ -990,13 +959,9 @@ else:
     history_warning = False
     history_failure_detail = None
     try:
-        history, failed_history_files, total_history_files = load_history(
-            AQI_HISTORY_INDEX_URL
-        )
+        history = load_history(AQI_HISTORY_URL)
     except Exception as error:
         history = pd.DataFrame()
-        failed_history_files = 0
-        total_history_files = 0
         # Only show safe diagnostics; history requests contain no credentials.
         history_failure_detail = (
             str(error)[:160]
@@ -1019,14 +984,9 @@ else:
         if last_good:
             st.warning("歷史快照目前無法提供，已沿用本次工作階段的歷史資料。")
         elif history_failure_detail:
-            st.warning(f"GitHub 歷史索引載入失敗：{history_failure_detail}")
+            st.warning(f"GitHub 歷史快照載入失敗：{history_failure_detail}")
         else:
             st.warning("GitHub 歷史目錄目前沒有可用快照，時間軸只顯示最新資料。")
-    elif failed_history_files:
-        st.warning(
-            f"{failed_history_files}/{total_history_files} 個歷史快照暫時無法下載，"
-            "時間軸仍顯示已成功載入的歷史資料。"
-        )
     st.session_state["_last_good_aqi"] = {
         "data": raw.copy(deep=True),
         "fetched": fetched,
