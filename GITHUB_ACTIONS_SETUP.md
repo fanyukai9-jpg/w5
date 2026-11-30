@@ -1,6 +1,6 @@
 # 每小時更新環境部空品資料
 
-GitHub Actions 每小時於第 11 分鐘與第 41 分鐘抓取環境部 AQI 資料，將最新快照放在 `aqi-data` 分支的 `current.json`，並回補歷史快照。`history/` 最多保留 48 小時資料。每次執行也會用目前保留的歷史快照重新產生 `aqi-timeline.mp4`；資料與影片放在 `aqi-data` 分支，`main` 分支保留程式碼與排程設定。
+GitHub Actions 每小時於第 11 分鐘與第 41 分鐘抓取環境部 AQI 資料，將最新快照放在 `aqi-data` 分支的 `current.json`，另將最近 24 小時觀測放在 `recent.json`，並回補歷史快照。每次執行也會用目前保留的歷史快照重新產生 `aqi-timeline.mp4`；資料與影片放在 `aqi-data` 分支，`main` 分支保留程式碼與排程設定。
 
 ## 設定 API 金鑰
 
@@ -13,6 +13,10 @@ GitHub Actions 每小時於第 11 分鐘與第 41 分鐘抓取環境部 AQI 資�
 最新快照網址：
 
 `https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/current.json`
+
+最近 24 小時資料網址：
+
+`https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/recent.json`
 
 Streamlit 會以 GitHub 快照為主，並快取 5 分鐘；若快照缺少台灣當前小時資料，才向環境部即時 API 備援。互動式影片播放器讀取已生成的 MP4，提供播放、暫停、時間軸與下載。
 

@@ -28,6 +28,7 @@ except ImportError:  # 沒有 pydeck 就退回 st.map
 API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_432"
 AQI_SNAPSHOT_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/current.json"
 AQI_HISTORY_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/history_monthly"
+AQI_RECENT_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/recent.json"
 HERO_IMAGE_PATH = Path(__file__).with_name("assets") / "clouds.jpg"
 
 st.set_page_config(
@@ -331,6 +332,15 @@ def compact_observations(data: pd.DataFrame) -> pd.DataFrame:
     return data
 
 
+def taipei_naive_timestamp(value):
+    timestamp = pd.Timestamp(value)
+    if pd.isna(timestamp):
+        return pd.NaT
+    if timestamp.tzinfo is not None:
+        return timestamp.tz_convert("Asia/Taipei").tz_localize(None)
+    return timestamp
+
+
 @st.cache_data(ttl=300, show_spinner="向環境部抓取最新資料…")
 def load_live(api_key: str):
     """抓取最近 1000 筆資料，並回傳資料與抓取時間。"""
@@ -497,15 +507,7 @@ def load_history(base_url: str):
     df = compact_observations(pd.concat(frames, ignore_index=True, copy=False))
     del frames, month_blobs
     cutoff = now.tz_localize(None) - pd.DateOffset(months=6)
-    def taipei_naive(value):
-        timestamp = pd.Timestamp(value)
-        if pd.isna(timestamp):
-            return pd.NaT
-        if timestamp.tzinfo is not None:
-            return timestamp.tz_convert("Asia/Taipei").tz_localize(None)
-        return timestamp
-
-    df["publishtime"] = df["publishtime"].map(taipei_naive)
+    df["publishtime"] = df["publishtime"].map(taipei_naive_timestamp)
     df = df[df["publishtime"] >= cutoff]
     return compact_observations(deduplicate_observations(df)), failed_months, len(month_names)
 
@@ -1191,6 +1193,15 @@ if current is None:
         st.error("環境部即時 API 與 GitHub 快照都無法取得資料，請稍後按「重新抓取」。")
         st.stop()
 
+try:
+    recent, _ = load_snapshot(AQI_RECENT_URL)
+    recent = validate_observations(recent)
+    current = pd.concat([recent, current], ignore_index=True)
+except Exception:
+    # Keep the current dashboard available if the short-window snapshot is not published yet.
+    pass
+
+current["publishtime"] = current["publishtime"].map(taipei_naive_timestamp)
 current = compact_observations(
     validate_observations(deduplicate_observations(current))
 )
@@ -1475,13 +1486,41 @@ if summary_snap.empty:
     st.warning("目前篩選條件下沒有測站，請放寬側邊欄的條件。")
     st.stop()
 
-idx = times.index(t_sel)
-summary_prev = (
-    summary_base[summary_base["publishtime"] == times[idx - 1]]["aqi"].mean()
-    if idx > 0
-    else None
-)
 current_aqi = summary_snap["aqi"].mean()
+summary_change = None
+change_previous_time = None
+change_station_count = 0
+current_rows = (
+    summary_snap[["station", "aqi"]]
+    .dropna(subset=["aqi"])
+    .drop_duplicates("station", keep="last")
+)
+previous_times = sorted(
+    (value for value in times if value < t_sel),
+    reverse=True,
+)
+for previous_time in previous_times:
+    previous_rows = (
+        summary_base.loc[
+            summary_base["publishtime"] == previous_time,
+            ["station", "aqi"],
+        ]
+        .dropna(subset=["aqi"])
+        .drop_duplicates("station", keep="last")
+    )
+    paired_rows = current_rows.merge(
+        previous_rows,
+        on="station",
+        suffixes=("_current", "_previous"),
+    )
+    if not paired_rows.empty:
+        summary_change = (
+            paired_rows["aqi_current"].mean()
+            - paired_rows["aqi_previous"].mean()
+        )
+        change_previous_time = previous_time
+        change_station_count = len(paired_rows)
+        break
 worst = summary_snap.loc[summary_snap["aqi"].idxmax()]
 aqi_category = next(
     (
@@ -1751,10 +1790,15 @@ if location:
 k1, k2 = st.columns(2)
 k1.metric(
     change_metric_label,
-    "無前一時段"
-    if summary_prev is None or pd.isna(summary_prev)
-    else f"{current_aqi - summary_prev:+.1f}",
-    help="目前地區或附近測站的 AQI 平均值，相較前一個資料時段；不受 AQI 篩選影響。",
+    "—" if summary_change is None else f"{summary_change:+.1f}",
+    help=(
+        "近期資料尚無可比較的較早測站時段。"
+        if summary_change is None
+        else (
+            f"與 {change_previous_time:%Y/%m/%d %H:%M} 比較，"
+            f"採用兩時段都有有效 AQI 的 {change_station_count} 個測站。"
+        )
+    ),
 )
 k2.metric(
     risk_metric_label,

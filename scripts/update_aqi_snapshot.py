@@ -269,6 +269,12 @@ def main(output_dir):
         if (published := parse_publish_time(record)) is not None
         and first_hour <= published <= now_taipei
     ]
+    recent_snapshot = {
+        "fetched_at": fetched_at,
+        "records": merge_records(historical_records, recent_live_records),
+    }
+    save_snapshot(output_dir / "recent.json", recent_snapshot)
+
     for month in archive_months:
         month_start = max(month, archive_start)
         next_month = shift_month(month, 1)

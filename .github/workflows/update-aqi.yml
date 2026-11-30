@@ -59,7 +59,7 @@ jobs:
           git checkout --orphan aqi-data
           git rm -rf .
           cp -a "$RUNNER_TEMP/aqi-data/." .
-          git add current.json history_monthly/
+          git add current.json recent.json history_monthly/
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -m "Update hourly AQI snapshot"
