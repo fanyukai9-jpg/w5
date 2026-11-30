@@ -279,6 +279,14 @@ AQI_STEPS = [
     (200, (230, 0, 0)),
     (300, (143, 63, 151)),
 ]
+AQI_CATEGORIES = [
+    ("good", 0, 50, "🟢", "#00b050", "0–50", "良好"),
+    ("moderate", 50, 100, "🟡", "#ffd400", "51–100", "普通"),
+    ("sensitive", 100, 150, "🟠", "#ff7e00", "101–150", "對敏感族群不健康"),
+    ("unhealthy", 150, 200, "🔴", "#e60000", "151–200", "對所有族群不健康"),
+    ("very_unhealthy", 200, 300, "🟣", "#8f3f97", "201–300", "非常不健康"),
+    ("hazardous", 300, None, "🟤", "#7e0023", ">300", "危害"),
+]
 
 GRAY = (153, 153, 153)
 MAROON = (126, 0, 35)
@@ -589,28 +597,24 @@ def advice(value: float) -> str:
 
 
 def render_aqi_legend():
-    """Show the AQI color scale used on the map."""
-    categories = [
-        ("#00b050", "0–50", "良好"),
-        ("#ffd400", "51–100", "普通"),
-        ("#ff7e00", "101–150", "對敏感族群不健康"),
-        ("#e60000", "151–200", "對所有族群不健康"),
-        ("#8f3f97", "201–300", "非常不健康"),
-        ("#7e0023", ">300", "危害"),
-    ]
-    items = "".join(
-        "<span style='display:inline-flex;align-items:center;gap:.45rem;"
-        "padding:.35rem .55rem;border:1px solid rgba(128,128,128,.25);"
-        "border-radius:8px;font-size:.78rem;line-height:1.25'>"
-        f"<i style='width:12px;height:12px;flex:0 0 12px;border-radius:50%;"
-        f"background:{color};border:1px solid rgba(0,0,0,.18)'></i>"
-        f"<span><b>{range_label}</b> {label}</span></span>"
-        for color, range_label, label in categories
-    )
-    st.html(
-        "<div aria-label='AQI 色階圖例' style='display:flex;flex-wrap:wrap;"
-        f"gap:.4rem;margin:.25rem 0 1rem'>{items}</div>"
-    )
+    """Render clickable AQI grades that filter the map when selected."""
+    selected = st.session_state.get("map_aqi_level")
+    for start in range(0, len(AQI_CATEGORIES), 3):
+        columns = st.columns(3)
+        for column, (key, _, _, icon, _, range_label, label) in zip(
+            columns, AQI_CATEGORIES[start : start + 3]
+        ):
+            with column:
+                if st.button(
+                    f"{icon} {range_label} {label}",
+                    key=f"map_aqi_level_button_{key}",
+                    type="primary" if selected == key else "secondary",
+                    use_container_width=True,
+                    help="點選只看這個 AQI 分級；再點一次恢復全部分級。",
+                ):
+                    st.session_state["map_aqi_level"] = (
+                        None if selected == key else key
+                    )
 
 
 def draw_map(
@@ -844,11 +848,25 @@ def draw_map(
 
     deck = pdk.Deck(
         layers=[*boundary_layers, *layers, *location_layers],
-        views=[pdk.View(type="MapView", controller=True)],
+        views=[
+            pdk.View(
+                type="MapView",
+                controller={
+                    "dragPan": False,
+                    "dragRotate": False,
+                    "scrollZoom": True,
+                    "doubleClickZoom": False,
+                    "touchZoom": True,
+                    "touchRotate": False,
+                },
+            )
+        ],
         initial_view_state=pdk.ViewState(
             latitude=center[0],
             longitude=center[1],
             zoom=zoom,
+            min_zoom=5.5,
+            max_zoom=11,
             pitch=0,
             bearing=0,
         ),
@@ -865,6 +883,7 @@ def draw_map(
             "air_quality_county_map_"
             f"{st.session_state.get('map_selection_epoch', 0)}_"
             "flat_"
+            f"{st.session_state.get('map_aqi_level') or 'all'}_"
             f"{focused_county or 'all'}"
         )
         event = slot.pydeck_chart(
@@ -1665,10 +1684,10 @@ with tab_analysis:
 # ---------- 地圖 ----------
 with tab_map:
     st.caption(
-        "地圖依目前選取時間與 AQI 篩選顯示測站；定位附近摘要固定列在頁面上方。"
+        "地圖固定顯示台灣周邊；選擇 AQI 分級可只看該級測站，定位附近摘要固定列在頁面上方。"
     )
 
-    st.caption("AQI 色階：")
+    st.caption("AQI 分級（再點一次已選分級可顯示全部）：")
     render_aqi_legend()
     map_center = (23.7, 121.0)
     map_zoom = 6.4
@@ -1682,7 +1701,7 @@ with tab_map:
         st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
     st.caption(
         f"顯示時間：{t_sel:%Y/%m/%d %H:%M}。顏色與點大小都代表 AQI；"
-        "藍色圓點標示目前位置；可拖曳平移、滾輪縮放，點縣市聚焦。"
+        "藍色圓點標示目前位置；可縮放，點縣市聚焦。"
     )
     map_scroll_keeper(data={"mode": "restore", "revision": str(t_sel)}, key="map_scroll_keeper_restore")
     map_counties = set(county_pick)
@@ -1691,9 +1710,24 @@ with tab_map:
     map_data = raw[
         raw["county"].isin(map_counties)
         & (raw["publishtime"] == t_sel)
-        & raw["aqi"].ge(aqi_min)
-        & raw["status"].isin(status_pick)
     ]
+    selected_level = st.session_state.get("map_aqi_level")
+    selected_category = next(
+        (category for category in AQI_CATEGORIES if category[0] == selected_level),
+        None,
+    )
+    if selected_category:
+        _, lower, upper, _, _, _, _ = selected_category
+        if lower == 0:
+            map_data = map_data[map_data["aqi"] >= lower]
+        else:
+            map_data = map_data[map_data["aqi"] > lower]
+        if upper is not None:
+            map_data = map_data[map_data["aqi"] <= upper]
+    else:
+        map_data = map_data[
+            map_data["aqi"].ge(aqi_min) & map_data["status"].isin(status_pick)
+        ]
     if map_data.empty and not location:
         st.info("目前地區、時間與 AQI 篩選條件下沒有符合的測站。")
     else:
