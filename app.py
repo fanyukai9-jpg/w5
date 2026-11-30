@@ -4,6 +4,7 @@
 """
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 from html import escape
 from math import asin, cos, log, pi, radians, sin, sqrt, tan
@@ -24,6 +25,9 @@ except ImportError:  # 沒有 pydeck 就退回 st.map
 
 API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_432"
 AQI_SNAPSHOT_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/current.json"
+AQI_HISTORY_INDEX_URL = (
+    "https://api.github.com/repos/fanyukai9-jpg/w5/contents/history?ref=aqi-data"
+)
 HERO_IMAGE_PATH = Path(__file__).with_name("assets") / "clouds.jpg"
 
 st.set_page_config(
@@ -284,6 +288,56 @@ def load_snapshot(url: str):
     if fetched.tzinfo is None:
         fetched = fetched.replace(tzinfo=ZoneInfo("Asia/Taipei"))
     return df, fetched.astimezone(ZoneInfo("Asia/Taipei"))
+
+
+@st.cache_data(ttl=900, show_spinner="載入空品歷史快照…")
+def load_history(index_url: str):
+    """Load the rolling hourly snapshots stored on the GitHub data branch."""
+    response = requests.get(index_url, timeout=15)
+    if response.status_code != 200:
+        raise RuntimeError(
+            f"GitHub 歷史快照清單回傳 HTTP {response.status_code}。"
+        )
+    try:
+        entries = response.json()
+    except ValueError as error:
+        raise RuntimeError("GitHub 歷史快照清單不是有效的 JSON。") from error
+    if not isinstance(entries, list):
+        raise RuntimeError("GitHub 歷史快照清單格式錯誤。")
+
+    download_urls = [
+        entry["download_url"]
+        for entry in entries
+        if isinstance(entry, dict)
+        and str(entry.get("name", "")).endswith(".json")
+        and entry.get("download_url")
+    ]
+
+    def fetch_file(file_url):
+        try:
+            file_response = requests.get(file_url, timeout=15)
+        except requests.RequestException:
+            return []
+        if file_response.status_code != 200:
+            return []
+        try:
+            payload = file_response.json()
+        except ValueError:
+            return []
+        records = payload.get("records") if isinstance(payload, dict) else None
+        return records if isinstance(records, list) else []
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        record_groups = list(executor.map(fetch_file, download_urls))
+    records = [record for group in record_groups for record in group]
+    if not records:
+        return pd.DataFrame()
+
+    df = clean(pd.DataFrame(records))
+    keys = [column for column in ("siteid", "publishtime") if column in df.columns]
+    if keys:
+        df = df.drop_duplicates(keys)
+    return df
 
 
 def secret_key() -> str:
@@ -794,6 +848,7 @@ follow_latest = st.sidebar.toggle("自動跟隨最新資料時間", value=True)
 if st.sidebar.button("🔄 重新抓取"):
     load_live.clear()
     load_snapshot.clear()
+    load_history.clear()
 
 try:
     try:
@@ -824,6 +879,18 @@ except requests.exceptions.ConnectionError:
 except Exception as error:
     st.error(f"資料來源暫時無法取得資料（{type(error).__name__}）。請稍後按「重新抓取」。")
     st.stop()
+
+try:
+    history = load_history(AQI_HISTORY_INDEX_URL)
+    if not history.empty:
+        raw = pd.concat([history, raw], ignore_index=True)
+        keys = [column for column in ("siteid", "publishtime") if column in raw.columns]
+        if keys:
+            raw = raw.drop_duplicates(keys, keep="last")
+except (requests.RequestException, RuntimeError):
+    st.warning(
+        "歷史快照暫時無法載入，動畫時間軸目前只會顯示最新資料。"
+    )
 
 
 missing = [column for column in REQUIRED if column not in raw.columns]
