@@ -869,6 +869,11 @@ if missing:
     st.error(f"環境部 API 回傳資料缺少必要欄位：{missing}")
     st.stop()
 
+latest_time = raw["publishtime"].max()
+if pd.notna(latest_time):
+    window_start = latest_time - pd.Timedelta(hours=24)
+    raw = raw[raw["publishtime"].between(window_start, latest_time)].copy()
+
 
 metrics = [metric for metric in LABELS if metric in raw.columns]
 times = sorted(raw["publishtime"].dropna().unique())
@@ -1364,6 +1369,7 @@ with tab_trend:
                 values=metric1,
                 aggfunc="mean",
             )
+            line = line.reindex(times)
             st.line_chart(line)
         else:
             st.info("請至少選一個測站。")
@@ -1423,6 +1429,7 @@ with tab_trend:
         if area_data.empty:
             st.info(f"目前篩選條件下沒有可繪製的 {LABELS[metric2]} 資料。")
         else:
+            area_data = area_data.reindex(times)
             st.area_chart(area_data, stack=False)
 
 
@@ -1647,8 +1654,10 @@ with tab_station:
     )
 
     if show_metrics:
-        chart_data = one.set_index("publishtime")[show_metrics].rename(
-            columns=LABELS
+        chart_data = (
+            one.set_index("publishtime")[show_metrics]
+            .reindex(times)
+            .rename(columns=LABELS)
         )
         st.line_chart(chart_data)
 
@@ -1778,15 +1787,18 @@ with tab_station_time:
                 heatmap_data["縣市"] = heatmap_data["county"]
                 heatmap_data["AQI"] = heatmap_data["aqi"]
 
-                time_order = [
-                    value.strftime("%m/%d %H:%M")
-                    for value in sorted(heatmap_data["publishtime"].unique())
-                ]
+                time_order = [value.strftime("%m/%d %H:%M") for value in times]
                 heatmap = (
                     alt.Chart(heatmap_data)
                     .mark_rect(stroke="white", strokeWidth=0.4)
                     .encode(
-                        x=alt.X("時間:O", sort=time_order, title="發布時間", axis=alt.Axis(labelAngle=-45)),
+                        x=alt.X(
+                            "時間:O",
+                            sort=time_order,
+                            scale=alt.Scale(domain=time_order),
+                            title="發布時間",
+                            axis=alt.Axis(labelAngle=-45),
+                        ),
                         y=alt.Y(
                             "測站:N",
                             sort=station_order,
