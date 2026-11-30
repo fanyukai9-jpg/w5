@@ -19,6 +19,11 @@ HISTORY_API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_488"
 HISTORY_LIMIT = 48  # Keep the animation snapshots small and recent.
 VIDEO_RETENTION = timedelta(hours=48)
 ARCHIVE_MONTHS = 6
+ARCHIVE_FIELDS = {
+    "sitename", "county", "aqi", "pollutant", "status", "so2", "co", "o3",
+    "pm10", "pm2.5", "no2", "windspeed", "wind_speed", "longitude",
+    "latitude", "siteid", "publishtime", "datacreationdate",
+}
 TAIPEI = ZoneInfo("Asia/Taipei")
 
 
@@ -311,14 +316,11 @@ def main(output_dir):
         existing_records = load_month_archive(archive_file) if archive_file.exists() else []
         needs_backfill = not archive_file.exists() or not existing_records
         needs_refresh = month.year == current_month.year and month.month == current_month.month
-        if not needs_backfill and not needs_refresh:
-            continue
-
-        fetched_records = (
-            fetch_history(api_key, month_start, month_end)
-            if needs_backfill
-            else historical_records
-        )
+        fetched_records = []
+        if needs_backfill:
+            fetched_records = fetch_history(api_key, month_start, month_end)
+        elif needs_refresh:
+            fetched_records = historical_records
         month_records = [
             record for record in fetched_records + recent_live_records
             if (published := parse_publish_time(record)) is not None
@@ -326,6 +328,14 @@ def main(output_dir):
         ]
         month_records = merge_records(existing_records, month_records)
         if month_records:
+            month_records = [
+                {
+                    key: value
+                    for key, value in record.items()
+                    if str(key).strip().lower() in ARCHIVE_FIELDS
+                }
+                for record in month_records
+            ]
             save_month_archive(archive_file, fetched_at, month_records)
 
     # Remove the former single-file archive after migration to monthly chunks.
