@@ -1116,7 +1116,7 @@ with tab_map:
         st.session_state["map_is_playing"] = False
 
     if map_animation_mode and st.session_state.get("map_is_playing", False):
-        tick = st_autorefresh(interval=2000, key="map_animation_refresh")
+        tick = st_autorefresh(interval=5000, key="map_animation_refresh")
         last_tick = st.session_state.get("map_animation_last_tick")
         if last_tick is None or tick < last_tick:
             st.session_state["map_animation_last_tick"] = tick
