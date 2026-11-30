@@ -45,12 +45,16 @@ def hero_image_data_uri() -> str:
 
 location_component = st.components.v2.component(
     name="air_quality_nearby_locator",
-    html='<button id="locate">📍 定位並顯示附近測站</button>',
+    html=(
+        '<button id="locate-device">📍 裝置定位（較準）</button>'
+        '<button id="locate-ip">網路估算（較粗略）</button>'
+    ),
     css="""
     button {
         border: 1px solid var(--st-primary-color);
         border-radius: 0.5rem;
         padding: 0.45rem 0.8rem;
+        margin-right: 0.5rem;
         color: var(--st-primary-color);
         background: var(--st-background-color);
         font: inherit;
@@ -60,14 +64,52 @@ location_component = st.components.v2.component(
     """,
     js="""
     export default function({ parentElement, setStateValue, data }) {
-        const button = parentElement.querySelector("#locate");
-        button.textContent = data?.located
-            ? "📍 重新用網路位置尋找附近測站"
-            : "📍 用網路位置尋找附近測站";
+        const deviceButton = parentElement.querySelector("#locate-device");
+        const ipButton = parentElement.querySelector("#locate-ip");
+        if (data?.located) deviceButton.textContent = "📍 重新裝置定位";
 
-        button.onclick = async () => {
-            button.disabled = true;
-            button.textContent = "正在查詢網路位置…";
+        const showError = (message) => {
+            setStateValue("error", {message});
+            deviceButton.disabled = false;
+            deviceButton.textContent = "📍 重試裝置定位";
+        };
+
+        deviceButton.onclick = () => {
+            if (!navigator.geolocation) {
+                showError("此瀏覽器不支援裝置定位，請改用網路估算。 ");
+                return;
+            }
+            deviceButton.disabled = true;
+            deviceButton.textContent = "正在取得裝置位置…";
+            navigator.geolocation.getCurrentPosition(
+                ({coords}) => {
+                    deviceButton.disabled = false;
+                    deviceButton.textContent = "📍 裝置位置已取得｜重新定位";
+                    setStateValue("error", null);
+                    setStateValue("location", {
+                        latitude: coords.latitude,
+                        longitude: coords.longitude,
+                        accuracy: coords.accuracy,
+                        requestedAt: Date.now(),
+                        source: "device",
+                        place: "裝置定位",
+                    });
+                },
+                (error) => {
+                    const messages = {
+                        1: "瀏覽器拒絕提供裝置位置。",
+                        2: "裝置目前無法取得座標。",
+                        3: "裝置定位逾時。請用 Safari 或 Chrome 直接開啟頁面再試，或選網路估算。",
+                    };
+                    showError(messages[error.code] || error.message || "裝置定位失敗。請改用網路估算。 ");
+                },
+                {enableHighAccuracy: true, timeout: 60000, maximumAge: 30000}
+            );
+        };
+
+        ipButton.onclick = async () => {
+            ipButton.disabled = true;
+            ipButton.textContent = "正在查詢網路位置…";
             const controller = new AbortController();
             const timeoutId = window.setTimeout(() => controller.abort(), 10000);
             try {
@@ -94,16 +136,16 @@ location_component = st.components.v2.component(
                     source: "ip",
                     place,
                 });
-                button.textContent = "📍 網路位置已取得｜顯示附近測站";
+                ipButton.textContent = "網路位置已取得｜重新估算";
             } catch (error) {
                 const message = error.name === "AbortError"
                     ? "網路位置 API 逾時，請稍後重試。"
                     : error.message || "無法取得網路位置。";
                 setStateValue("error", {message});
-                button.textContent = "📍 重試網路位置定位";
+                ipButton.textContent = "重試網路估算";
             } finally {
                 window.clearTimeout(timeoutId);
-                button.disabled = false;
+                ipButton.disabled = false;
             }
         };
     }
@@ -1196,8 +1238,8 @@ with tab_map:
 
     location = st.session_state.get("nearby_location")
     st.caption(
-        "使用 ipwho.is 依網路 IP 估算位置，不需瀏覽器定位權限；"
-        "屬近似位置，可能因 VPN 或網路出口而偏差。"
+        "優先使用裝置定位；若裝置無法回傳座標，可選「網路估算」。"
+        "網路估算會將連線 IP 傳給 ipwho.is，位置可能因 VPN 或網路出口而偏差。"
     )
     if location and times:
         latest_sites = raw[raw["publishtime"] == times[-1]]
@@ -1210,9 +1252,17 @@ with tab_map:
             st.info("已取得位置，但最新資料中沒有可計算距離的測站座標。")
         else:
             st.subheader("📍 你附近的五個測站")
+            if location.get("source") == "device":
+                location_note = (
+                    f"裝置定位，瀏覽器回報精度約 {location.get('accuracy', 0):.0f} 公尺"
+                )
+            else:
+                location_note = (
+                    f"IP 網路估算：{location.get('place') or '未知區域'}，可能有偏差"
+                )
             st.caption(
-                f"網路估算位置：{location.get('place') or '未知區域'}；"
-                f"依最新資料時間 {times[-1]:%m/%d %H:%M} 計算，未受 AQI 篩選影響。"
+                f"{location_note}；依最新資料時間 "
+                f"{times[-1]:%m/%d %H:%M} 計算，未受 AQI 篩選影響。"
             )
             nearby_display = nearby_latest.copy()
             nearby_display["距離（公里）"] = nearby_display["距離（公里）"].round(1)
