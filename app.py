@@ -198,6 +198,83 @@ map_scroll_keeper = st.components.v2.component(
     """,
 )
 
+history_datetime_range_component = st.components.v2.component(
+    name="air_quality_history_datetime_range",
+    html="""
+    <div class="datetime-range" role="group" aria-label="搜尋歷史資料時間範圍">
+      <label class="datetime-endpoint">
+        <span>開始日期時間</span>
+        <input id="range-start" type="datetime-local" step="3600" />
+      </label>
+      <span class="range-separator" aria-hidden="true">至</span>
+      <label class="datetime-endpoint">
+        <span>結束日期時間</span>
+        <input id="range-end" type="datetime-local" step="3600" />
+      </label>
+    </div>
+    """,
+    css="""
+    :host { display: block; width: 100%; }
+    .datetime-range {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      align-items: end;
+      gap: .7rem;
+      width: 100%;
+    }
+    .datetime-endpoint {
+      display: grid;
+      gap: .35rem;
+      min-width: 0;
+      color: var(--text-color);
+      font-size: .875rem;
+    }
+    .datetime-endpoint input {
+      box-sizing: border-box;
+      width: 100%;
+      min-height: 2.65rem;
+      padding: .4rem .65rem;
+      border: 1px solid var(--border-color);
+      border-radius: .5rem;
+      color: var(--text-color);
+      background: var(--secondary-background-color);
+      font: inherit;
+    }
+    .range-separator {
+      padding-bottom: .72rem;
+      color: var(--text-color);
+    }
+    @media (max-width: 640px) {
+      .datetime-range { grid-template-columns: minmax(0, 1fr); gap: .55rem; }
+      .range-separator { display: none; }
+    }
+    """,
+    js="""
+    export default function({ parentElement, setStateValue, data }) {
+        const start = parentElement.querySelector("#range-start");
+        const end = parentElement.querySelector("#range-end");
+        if (!start || !end) return;
+
+        for (const input of [start, end]) {
+            input.min = data.min;
+            input.max = data.max;
+        }
+        if (data.start && start.value !== data.start) start.value = data.start;
+        if (data.end && end.value !== data.end) end.value = data.end;
+
+        const publishRange = () => {
+            if (!start.value || !end.value) return;
+            setStateValue("range", {start: start.value, end: end.value});
+        };
+        if (!start.dataset.bound) {
+            start.addEventListener("change", publishRange);
+            end.addEventListener("change", publishRange);
+            start.dataset.bound = "true";
+        }
+    };
+    """,
+)
+
 map_scroll_keeper(data={"mode": "watch"}, key="map_scroll_keeper_watch")
 
 ALIASES = {
@@ -1805,15 +1882,13 @@ k2.metric(
 
 
 def apply_history_query():
-    start_date = st.session_state.get("history_search_start_date")
-    end_date = st.session_state.get("history_search_end_date")
-    if start_date is None or end_date is None:
-        st.session_state["history_query_error"] = "請選擇開始與結束日期。"
+    start_value = st.session_state.get("history_search_start_datetime")
+    end_value = st.session_state.get("history_search_end_datetime")
+    if start_value is None or end_value is None:
+        st.session_state["history_query_error"] = "請選擇完整的開始與結束日期時間。"
         return
-    start_time = st.session_state.get("history_search_start_time", time(0, 0))
-    end_time = st.session_state.get("history_search_end_time", time(23, 0))
-    start_value = pd.Timestamp(datetime.combine(start_date, start_time))
-    end_value = pd.Timestamp(datetime.combine(end_date, end_time))
+    start_value = pd.Timestamp(start_value)
+    end_value = pd.Timestamp(end_value)
     if start_value > end_value:
         st.session_state["history_query_error"] = "結束時間需晚於開始時間。"
         return
@@ -1832,70 +1907,52 @@ tab_map, tab_history, tab_analysis = st.tabs(
     key="main_tabs",
 )
 with tab_history:
-    if "history_search_start_date" not in st.session_state:
-        st.session_state["history_search_start_date"] = history_start.date()
-    if "history_search_end_date" not in st.session_state:
-        st.session_state["history_search_end_date"] = history_end.date()
-    if "history_search_start_time" not in st.session_state:
-        st.session_state["history_search_start_time"] = history_start.time().replace(
-            minute=0, second=0, microsecond=0
-        )
-    if "history_search_end_time" not in st.session_state:
-        st.session_state["history_search_end_time"] = history_end.time().replace(
-            minute=0, second=0, microsecond=0
-        )
+    if "history_search_start_datetime" not in st.session_state:
+        st.session_state["history_search_start_datetime"] = history_start.to_pydatetime()
+    if "history_search_end_datetime" not in st.session_state:
+        st.session_state["history_search_end_datetime"] = history_end.to_pydatetime()
 
     st.markdown("#### 搜尋歷史資料")
-    start_group, end_group = st.columns(2, vertical_alignment="bottom")
-    start_date_column, start_time_column = start_group.columns(
-        [1.5, 0.8], vertical_alignment="bottom"
+    start_value = pd.Timestamp(st.session_state["history_search_start_datetime"])
+    end_value = pd.Timestamp(st.session_state["history_search_end_datetime"])
+    history_range_result = history_datetime_range_component(
+        data={
+            "start": start_value.strftime("%Y-%m-%dT%H:%M"),
+            "end": end_value.strftime("%Y-%m-%dT%H:%M"),
+            "min": datetime.combine(earliest_calendar_date, time.min).strftime(
+                "%Y-%m-%dT%H:%M"
+            ),
+            "max": latest_current_time.strftime("%Y-%m-%dT%H:%M"),
+        },
+        default={
+            "range": {
+                "start": start_value.strftime("%Y-%m-%dT%H:%M"),
+                "end": end_value.strftime("%Y-%m-%dT%H:%M"),
+            }
+        },
+        on_range_change=lambda: None,
+        key="history_datetime_range",
+        width="stretch",
     )
-    end_date_column, end_time_column = end_group.columns(
-        [1.5, 0.8], vertical_alignment="bottom"
-    )
-    start_date_column.date_input(
-        "開始日期",
-        min_value=earliest_calendar_date,
-        max_value=latest_current_date,
-        key="history_search_start_date",
-    )
-    hour_options = [time(hour) for hour in range(24)]
-    start_time_column.selectbox(
-        "開始時刻",
-        hour_options,
-        format_func=lambda value: value.strftime("%H:%M"),
-        key="history_search_start_time",
-    )
-    end_date_column.date_input(
-        "結束日期",
-        min_value=earliest_calendar_date,
-        max_value=latest_current_date,
-        key="history_search_end_date",
-    )
-    end_time_column.selectbox(
-        "結束時刻",
-        hour_options,
-        format_func=lambda value: value.strftime("%H:%M"),
-        key="history_search_end_time",
-    )
+    selected_history_range = history_range_result.range
+    if selected_history_range:
+        try:
+            st.session_state["history_search_start_datetime"] = datetime.fromisoformat(
+                selected_history_range["start"]
+            )
+            st.session_state["history_search_end_datetime"] = datetime.fromisoformat(
+                selected_history_range["end"]
+            )
+        except (KeyError, TypeError, ValueError):
+            pass
     st.button(
         "搜尋",
         use_container_width=True,
         on_click=apply_history_query,
     )
 
-    staged_start = pd.Timestamp(
-        datetime.combine(
-            st.session_state["history_search_start_date"],
-            st.session_state["history_search_start_time"],
-        )
-    )
-    staged_end = pd.Timestamp(
-        datetime.combine(
-            st.session_state["history_search_end_date"],
-            st.session_state["history_search_end_time"],
-        )
-    )
+    staged_start = pd.Timestamp(st.session_state["history_search_start_datetime"])
+    staged_end = pd.Timestamp(st.session_state["history_search_end_datetime"])
     search_time_pending = staged_start != history_start or staged_end != history_end
     history_query_pending = history_filters_pending or search_time_pending
 
