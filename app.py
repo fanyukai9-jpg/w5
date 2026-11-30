@@ -1332,8 +1332,8 @@ k3.metric("AQI > 100 測站", int((snap["aqi"] > 100).sum()))
 k4.metric("空氣良好比例", f"{(snap['aqi'] <= 50).mean() * 100:.0f}%")
 
 
-tab_map, tab_trend, tab_cmp, tab_station, tab_station_time, tab_data = st.tabs(
-    ["即時概況", "時間趨勢", "區域比較", "測站分析", "測站 AQI 時序", "資料明細"]
+tab_map, tab_trend, tab_history_compare, tab_cmp, tab_station, tab_station_time, tab_data = st.tabs(
+    ["即時概況", "時間趨勢", "歷史對比", "區域比較", "測站分析", "測站 AQI 時序", "資料明細"]
 )
 
 
@@ -1574,6 +1574,131 @@ with tab_trend:
             st.info(f"目前篩選條件下沒有可繪製的 {LABELS[metric2]} 資料。")
         else:
             st.area_chart(area_data, stack=False)
+
+
+# ---------- 歷史對比 ----------
+with tab_history_compare:
+    st.subheader("現在和過去相比，空氣品質有什麼變化？")
+    st.caption(
+        "比較時間採用側欄目前選取的資料時間；基準時間可選有資料的任一較早時段。"
+        "AQI 差異為目前減去基準，正值代表惡化，負值代表改善。"
+    )
+    comparison_times = [value for value in times if value < t_sel]
+    if not comparison_times:
+        st.info("目前只有一個資料時間點，還沒有可比較的歷史資料。")
+    else:
+        previous_time = comparison_times[-1]
+        day_ago = t_sel - pd.Timedelta(hours=24)
+        nearest_day = min(comparison_times, key=lambda value: abs(value - day_ago))
+        default_time = (
+            nearest_day
+            if abs((nearest_day - day_ago).total_seconds()) <= 3600
+            else previous_time
+        )
+        if st.session_state.get("history_comparison_time") not in comparison_times:
+            st.session_state["history_comparison_time"] = default_time
+        baseline_time = st.selectbox(
+            "基準時間",
+            options=comparison_times,
+            format_func=lambda value: f"{value:%Y/%m/%d %H:%M}",
+            key="history_comparison_time",
+        )
+        st.caption(
+            f"比較：{t_sel:%Y/%m/%d %H:%M}　對比　"
+            f"{baseline_time:%Y/%m/%d %H:%M}"
+        )
+
+        comparison_data = base[base["publishtime"].isin([baseline_time, t_sel])]
+        earlier = (
+            comparison_data[comparison_data["publishtime"] == baseline_time]
+            [["station", "aqi"]]
+            .dropna(subset=["aqi"])
+            .drop_duplicates("station", keep="last")
+            .rename(columns={"aqi": "基準 AQI"})
+        )
+        later = (
+            comparison_data[comparison_data["publishtime"] == t_sel]
+            [["station", "county", "aqi"]]
+            .dropna(subset=["aqi"])
+            .drop_duplicates("station", keep="last")
+            .rename(columns={"aqi": "目前 AQI"})
+        )
+        matched = later.merge(earlier, on="station", how="inner")
+        if matched.empty:
+            st.info("這兩個時間點沒有相同測站的有效 AQI，請改選其他基準時間。")
+        else:
+            matched["AQI 變化"] = matched["目前 AQI"] - matched["基準 AQI"]
+            matched = matched.sort_values("AQI 變化", ascending=False)
+            mean_change = matched["目前 AQI"].mean() - matched["基準 AQI"].mean()
+            improved_count = int(matched["AQI 變化"].lt(0).sum())
+            worsened_count = int(matched["AQI 變化"].gt(0).sum())
+            unchanged_count = int(matched["AQI 變化"].eq(0).sum())
+
+            summary = st.columns(4)
+            summary[0].metric(
+                "平均 AQI 變化",
+                f"{mean_change:+.1f}",
+                "目前 − 基準",
+                delta_color="inverse",
+            )
+            summary[1].metric("改善測站", improved_count, delta_color="normal")
+            summary[2].metric("惡化測站", worsened_count, delta_color="inverse")
+            summary[3].metric("持平測站", unchanged_count)
+            unmatched = len(later) + len(earlier) - 2 * len(matched)
+            st.caption(
+                f"以兩個時段都有資料的 {len(matched)} 個測站計算；"
+                f"另有 {unmatched} 個測站因其中一個時段缺值而未納入。"
+            )
+
+            worse, better = st.columns(2)
+            worsening = matched[matched["AQI 變化"] > 0].head(10)
+            improving = matched[matched["AQI 變化"] < 0].tail(10).sort_values("AQI 變化")
+            with worse:
+                st.markdown("**AQI 上升最多的測站**")
+                if worsening.empty:
+                    st.info("沒有 AQI 上升的測站。")
+                else:
+                    chart = alt.Chart(worsening).mark_bar(color="#d85b50").encode(
+                        x=alt.X("AQI 變化:Q", title="AQI 增加值"),
+                        y=alt.Y("station:N", sort="-x", title=None),
+                        tooltip=["station:N", "county:N", "基準 AQI:Q", "目前 AQI:Q", "AQI 變化:Q"],
+                    )
+                    st.altair_chart(chart, use_container_width=True)
+            with better:
+                st.markdown("**AQI 下降最多的測站**")
+                if improving.empty:
+                    st.info("沒有 AQI 下降的測站。")
+                else:
+                    chart = alt.Chart(improving).mark_bar(color="#39a67a").encode(
+                        x=alt.X("AQI 變化:Q", title="AQI 減少值"),
+                        y=alt.Y("station:N", sort="x", title=None),
+                        tooltip=["station:N", "county:N", "基準 AQI:Q", "目前 AQI:Q", "AQI 變化:Q"],
+                    )
+                    st.altair_chart(chart, use_container_width=True)
+
+            st.markdown("**縣市平均 AQI 變化**")
+            county_change = (
+                matched.groupby("county")["AQI 變化"]
+                .mean()
+                .sort_values(key=lambda values: values.abs(), ascending=False)
+                .head(12)
+            )
+            if county_change.empty:
+                st.info("目前沒有足夠資料計算縣市變化。")
+            else:
+                st.bar_chart(county_change, horizontal=True)
+
+            with st.expander("查看所有可比較測站"):
+                st.dataframe(
+                    matched.rename(
+                        columns={
+                            "county": "縣市",
+                            "station": "測站",
+                        }
+                    )[["縣市", "測站", "基準 AQI", "目前 AQI", "AQI 變化"]],
+                    hide_index=True,
+                    use_container_width=True,
+                )
 
 
 # ---------- 比較 ----------
