@@ -1823,6 +1823,7 @@ def apply_history_query():
         "end": end_value,
         "filters": current_filter_snapshot,
     }
+    st.session_state["history_comparison_time_saved"] = None
     st.session_state.pop("history_query_error", None)
 
 
@@ -2200,23 +2201,17 @@ with tab_history_compare:
             st.info("所選區間至少需要兩個資料時間點才能比較。")
         else:
             first_time = comparison_times[0]
-            day_ago = history_end_time - pd.Timedelta(hours=24)
-            nearest_day = min(comparison_times, key=lambda value: abs(value - day_ago))
-            default_time = (
-                nearest_day
-                if abs((nearest_day - day_ago).total_seconds()) <= 3600
-                else first_time
-            )
             saved_time = st.session_state.get("history_comparison_time_saved")
             if saved_time not in comparison_times:
-                saved_time = default_time
+                saved_time = first_time
             st.session_state["history_comparison_time"] = saved_time
             baseline_time = st.selectbox(
-                "基準時間",
+                "比較起點（依搜尋起始時間）",
                 options=comparison_times,
                 format_func=lambda value: f"{value:%Y/%m/%d %H:%M}",
                 key="history_comparison_time",
                 on_change=save_history_comparison_time,
+                help="預設使用搜尋起始時間之後，第一個有資料的時刻；也可切換成區間內其他時刻。",
             )
             st.caption(
                 f"比較：{history_end_time:%Y/%m/%d %H:%M}　對比　"
