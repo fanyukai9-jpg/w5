@@ -7,7 +7,7 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 import json
 from html import escape
-from math import asin, cos, log, pi, radians, sin, sqrt, tan
+from math import asin, ceil, cos, log, pi, radians, sin, sqrt, tan
 from pathlib import Path
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -280,7 +280,7 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-@st.cache_data(ttl=3600, show_spinner="向環境部抓取最新資料…")
+@st.cache_data(ttl=60, show_spinner="向環境部抓取最新資料…")
 def load_live(api_key: str):
     """抓取最近 1000 筆資料，並回傳資料與抓取時間。"""
     params = {
@@ -332,14 +332,10 @@ def load_live(api_key: str):
         raise RuntimeError(f"API 沒有回傳資料：{str(detail)[:160]}")
 
     df = clean(pd.DataFrame(records))
-    keys = [column for column in ("siteid", "publishtime") if column in df.columns]
-    if keys:
-        df = df.drop_duplicates(keys)
-
-    return df, datetime.now(ZoneInfo("Asia/Taipei"))
+    return deduplicate_observations(df), datetime.now(ZoneInfo("Asia/Taipei"))
 
 
-@st.cache_data(ttl=900, show_spinner="載入 GitHub Actions 空品快照…")
+@st.cache_data(ttl=60, show_spinner="載入 GitHub Actions 空品快照…")
 def load_snapshot(url: str):
     """從公開的 GitHub 資料分支讀取最近一次排程快照。"""
     response = requests.get(url, timeout=15)
@@ -361,14 +357,10 @@ def load_snapshot(url: str):
         raise RuntimeError("GitHub 快照缺少 records 或 fetched_at。")
 
     df = clean(pd.DataFrame(records))
-    keys = [column for column in ("siteid", "publishtime") if column in df.columns]
-    if keys:
-        df = df.drop_duplicates(keys)
-
     fetched = datetime.fromisoformat(str(fetched_at))
     if fetched.tzinfo is None:
         fetched = fetched.replace(tzinfo=ZoneInfo("Asia/Taipei"))
-    return df, fetched.astimezone(ZoneInfo("Asia/Taipei"))
+    return deduplicate_observations(df), fetched.astimezone(ZoneInfo("Asia/Taipei"))
 
 
 @st.cache_data(ttl=900, show_spinner="載入空品歷史快照…")
@@ -397,16 +389,18 @@ def load_history(index_url: str):
     def fetch_file(file_url):
         try:
             file_response = requests.get(file_url, timeout=15)
-        except requests.RequestException:
-            return []
+        except requests.RequestException as error:
+            raise RuntimeError("GitHub 歷史快照檔案無法連線。") from error
         if file_response.status_code != 200:
-            return []
+            raise RuntimeError("GitHub 歷史快照檔案回傳錯誤狀態。")
         try:
             payload = file_response.json()
-        except ValueError:
-            return []
+        except ValueError as error:
+            raise RuntimeError("GitHub 歷史快照檔案不是有效的 JSON。") from error
         records = payload.get("records") if isinstance(payload, dict) else None
-        return records if isinstance(records, list) else []
+        if not isinstance(records, list):
+            raise RuntimeError("GitHub 歷史快照檔案缺少 records 清單。")
+        return records
 
     with ThreadPoolExecutor(max_workers=8) as executor:
         record_groups = list(executor.map(fetch_file, download_urls))
@@ -415,10 +409,40 @@ def load_history(index_url: str):
         return pd.DataFrame()
 
     df = clean(pd.DataFrame(records))
-    keys = [column for column in ("siteid", "publishtime") if column in df.columns]
-    if keys:
-        df = df.drop_duplicates(keys)
-    return df
+    return deduplicate_observations(df)
+
+
+def deduplicate_observations(data: pd.DataFrame, keep: str = "last") -> pd.DataFrame:
+    """Keep one row per station and publish time, even when siteid is absent."""
+    if "publishtime" not in data.columns:
+        return data
+    if {"county", "sitename"} <= set(data.columns):
+        station_columns = ["county", "sitename"]
+        if "siteid" in data.columns and data["siteid"].notna().all():
+            station_columns = ["siteid"]
+    elif "siteid" in data.columns:
+        station_columns = ["siteid"]
+    else:
+        return data
+    return data.drop_duplicates([*station_columns, "publishtime"], keep=keep)
+
+
+def validate_observations(data: pd.DataFrame) -> pd.DataFrame:
+    """Check fields needed by the dashboard and supply optional display fields."""
+    missing = [column for column in REQUIRED if column not in data.columns]
+    if missing:
+        raise ValueError(f"資料缺少必要欄位：{', '.join(missing)}")
+    if data["publishtime"].isna().all():
+        raise ValueError("資料沒有有效的發布時間。")
+    if data["aqi"].isna().all():
+        raise ValueError("資料沒有有效的 AQI 數值。")
+    if "status" not in data.columns:
+        data["status"] = "資料未提供"
+    else:
+        data["status"] = data["status"].fillna("資料未提供")
+    if "pollutant" not in data.columns:
+        data["pollutant"] = pd.NA
+    return data
 
 
 def secret_key() -> str:
@@ -870,25 +894,35 @@ def nearest_stations(data: pd.DataFrame, latitude: float, longitude: float):
     return data.sort_values("距離（公里）")
 
 
+def top_n_slider(label: str, total: int, key: str) -> int:
+    """Choose a visible row count without creating an invalid one-value slider."""
+    maximum = max(1, int(total))
+    if maximum == 1:
+        return 1
+    if key not in st.session_state:
+        st.session_state[key] = min(10, maximum)
+    else:
+        st.session_state[key] = min(maximum, max(1, int(st.session_state[key])))
+    return st.slider(label, 1, maximum, key=key)
+
+
 # ---------- 側邊欄：資料來源與即時更新 ----------
 st.sidebar.title("🌫️ 空品監測條件")
 api_key = secret_key()
 
+if st.session_state.get("refresh_mode") == "整點更新":
+    st.session_state["refresh_mode"] = "每 15 分鐘更新"
 refresh_mode = st.sidebar.selectbox(
     "資料更新",
-    ["手動更新", "整點更新"],
+    ["手動更新", "每 15 分鐘更新"],
     index=1,
     key="refresh_mode",
 )
 
-if refresh_mode == "整點更新":
-    now = datetime.now(ZoneInfo("Asia/Taipei"))
-    interval_to_hour = (
-        (60 - now.minute) * 60 - now.second
-    ) * 1000 - now.microsecond // 1000 + 15_000
+if refresh_mode == "每 15 分鐘更新":
     st_autorefresh(
-        interval=max(interval_to_hour, 1000),
-        key="aqi_hourly_refresh",
+        interval=15 * 60 * 1000,
+        key="aqi_15_minute_refresh",
     )
 
 follow_latest = st.sidebar.toggle("自動跟隨最新資料時間", value=True)
@@ -898,57 +932,80 @@ if st.sidebar.button("🔄 重新抓取"):
     load_snapshot.clear()
     load_history.clear()
 
-try:
+last_good = st.session_state.get("_last_good_aqi")
+current = None
+api_error = None
+if api_key:
     try:
-        raw, fetched = load_snapshot(AQI_SNAPSHOT_URL)
-        source_note = f"GitHub Actions 快照（台灣時間 {fetched:%H:%M} 抓取）"
-    except (FileNotFoundError, requests.RequestException, RuntimeError) as snapshot_error:
-        if not api_key:
-            if isinstance(snapshot_error, FileNotFoundError):
-                st.error("尚未建立 GitHub 空品快照；請確認 Actions 已設定 MOENV_API_KEY 並成功執行。")
-            else:
-                st.error("GitHub 空品快照目前無法連線；請稍後按「重新抓取」。")
-            st.stop()
-        try:
-            raw, fetched = load_live(api_key)
-            source_note = f"即時 API（GitHub 快照暫不可用；台灣時間 {fetched:%H:%M} 抓取）"
-        except requests.exceptions.Timeout:
-            st.error("GitHub 快照與環境部 API 連線逾時，請稍後按「重新抓取」。")
-            st.stop()
-        except requests.exceptions.ConnectionError:
-            st.error("GitHub 快照與環境部 API 目前都無法連線，請稍後按「重新抓取」。")
-            st.stop()
-except requests.exceptions.Timeout:
-    st.error("資料來源連線逾時，無法取得最新資料。請稍後按「重新抓取」。")
-    st.stop()
-except requests.exceptions.ConnectionError:
-    st.error("資料來源目前無法連線，請稍後按「重新抓取」。")
-    st.stop()
-except Exception as error:
-    st.error(f"資料來源暫時無法取得資料（{type(error).__name__}）。請稍後按「重新抓取」。")
-    st.stop()
+        # Prefer the Ministry's live feed so a delayed Actions run cannot make
+        # the dashboard wait for the next GitHub snapshot.
+        current, fetched = load_live(api_key)
+        current = validate_observations(current)
+        source_note = "環境部即時 API"
+    except Exception:
+        # Keep the error detail out of the page: request errors can contain URLs.
+        api_error = "環境部即時 API 暫時無法連線，改用 GitHub 快照。"
 
-try:
-    history = load_history(AQI_HISTORY_INDEX_URL)
-    if not history.empty:
-        raw = pd.concat([history, raw], ignore_index=True)
-        keys = [column for column in ("siteid", "publishtime") if column in raw.columns]
-        if keys:
-            raw = raw.drop_duplicates(keys, keep="last")
-except (requests.RequestException, RuntimeError):
-    st.warning(
-        "歷史快照暫時無法載入，動畫時間軸目前只會顯示最新資料。"
-    )
+if current is None:
+    try:
+        current, fetched = load_snapshot(AQI_SNAPSHOT_URL)
+        current = validate_observations(current)
+        source_note = "GitHub Actions 快照"
+    except Exception:
+        current = None
 
+if current is None:
+    if last_good:
+        raw = last_good["data"].copy(deep=True)
+        fetched = last_good["fetched"]
+        source_note = f"沿用上次成功資料（{last_good['source']}）"
+        st.warning(
+            f"資料更新失敗，以下沿用上次成功資料；最後成功抓取時間為 "
+            f"{fetched:%Y/%m/%d %H:%M:%S}，資料可能已過期。"
+        )
+    else:
+        st.error("環境部即時 API 與 GitHub 快照都無法取得資料，請稍後按「重新抓取」。")
+        st.stop()
+else:
+    if api_error:
+        st.warning(api_error)
+    history_warning = False
+    try:
+        history = load_history(AQI_HISTORY_INDEX_URL)
+    except Exception:
+        history = pd.DataFrame()
+        history_warning = True
 
-missing = [column for column in REQUIRED if column not in raw.columns]
-if missing:
-    st.error(f"環境部 API 回傳資料缺少必要欄位：{missing}")
-    st.stop()
+    if history.empty:
+        history_warning = True
+        if last_good:
+            raw = pd.concat([last_good["data"], current], ignore_index=True)
+        else:
+            raw = current
+    else:
+        raw = pd.concat([history, current], ignore_index=True)
+
+    raw = validate_observations(deduplicate_observations(raw))
+    if history_warning:
+        if last_good:
+            st.warning("歷史快照目前無法提供，已沿用本次工作階段的歷史資料。")
+        else:
+            st.warning("目前沒有可用的歷史快照，時間軸只顯示最新資料。")
+    st.session_state["_last_good_aqi"] = {
+        "data": raw.copy(deep=True),
+        "fetched": fetched,
+        "source": source_note,
+    }
 
 metrics = [metric for metric in LABELS if metric in raw.columns]
 times = sorted(raw["publishtime"].dropna().unique())
 times = [pd.Timestamp(value) for value in times]
+if not times:
+    st.error("目前資料沒有可用的發布時間，請稍後重新抓取。")
+    st.stop()
+if not metrics:
+    st.error("目前資料沒有可用的空氣品質指標，請稍後重新抓取。")
+    st.stop()
 
 # 定位完成後，記錄最近測站所在縣市及其相鄰縣市作為地圖的預設視野。
 stored_location = st.session_state.get("nearby_location")
@@ -1029,28 +1086,42 @@ county_pick = st.sidebar.multiselect(
     key="county_filter",
 )
 
+if st.session_state.get("map_metric") not in metrics:
+    st.session_state["map_metric"] = metrics[0]
 metric = st.sidebar.selectbox(
     "地圖與排名指標",
     metrics,
     format_func=LABELS.get,
+    key="map_metric",
 )
 
 if follow_latest:
     t_sel = times[-1]
     st.sidebar.caption(f"目前顯示最新資料：{t_sel:%m/%d %H:%M}")
 else:
+    if "data_time_selection" not in st.session_state:
+        st.session_state["data_time_selection"] = times[-1]
+    elif st.session_state["data_time_selection"] not in times:
+        previous_time = pd.Timestamp(st.session_state["data_time_selection"])
+        st.session_state["data_time_selection"] = min(
+            times, key=lambda value: abs(value - previous_time)
+        )
     t_sel = st.sidebar.select_slider(
         "時間",
         options=times,
-        value=times[-1],
         format_func=lambda value: f"{value:%m/%d %H:%M}",
+        key="data_time_selection",
     )
 
+aqi_max = max(1, ceil(float(raw["aqi"].max())))
+st.session_state["aqi_min"] = min(
+    aqi_max, max(0, int(st.session_state.get("aqi_min", 0)))
+)
 aqi_min = st.sidebar.slider(
     "只顯示 AQI ≥",
     0,
-    int(raw["aqi"].max()),
-    0,
+    aqi_max,
+    key="aqi_min",
 )
 
 status_opts = [
@@ -1058,11 +1129,17 @@ status_opts = [
     for status in STATUS_ORDER
     if status in raw["status"].unique()
 ] or sorted(raw["status"].dropna().unique())
+if "status_filter" not in st.session_state:
+    st.session_state["status_filter"] = status_opts
+else:
+    st.session_state["status_filter"] = [
+        status for status in st.session_state["status_filter"] if status in status_opts
+    ]
 
 status_pick = st.sidebar.multiselect(
     "空氣品質狀態",
     status_opts,
-    default=status_opts,
+    key="status_filter",
 )
 
 
@@ -1182,7 +1259,7 @@ st.html(
         <h1>臺灣空氣品質監測</h1>
         <p class="aqi-hero__subtitle">即時掌握各地空氣品質，追蹤污染變化，並比較區域與測站。</p>
         <div class="aqi-hero__meta">
-          <span>{escape(source_note)}</span>
+          <span>{escape(source_note)}　最後成功抓取 {fetched:%Y/%m/%d %H:%M:%S}</span>
           <span>資料範圍　{times[0]:%m/%d %H:%M}–{times[-1]:%m/%d %H:%M}</span>
           <span>目前檢視　{t_sel:%m/%d %H:%M}</span>
           <span>符合條件測站　{len(snap)} / {base[base['publishtime'] == t_sel].shape[0]}{escape(location_scope_note)}</span>
@@ -1571,13 +1648,7 @@ with tab_cmp:
             rank = snap.groupby(group_column)[metric].mean().sort_values(
                 ascending=(order == "低 → 高")
             )
-            count = st.slider(
-                "顯示前幾名",
-                1,
-                max(1, len(rank)),
-                min(10, len(rank)),
-                key="aqi_rank_count",
-            )
+            count = top_n_slider("顯示前幾名", len(rank), "aqi_rank_count")
             st.bar_chart(
                 rank.head(count),
                 horizontal=(bar_orientation == "橫向"),
@@ -1589,12 +1660,8 @@ with tab_cmp:
             status_matrix = status_matrix.loc[
                 status_matrix.sum(axis=1).sort_values(ascending=False).index
             ]
-            count = st.slider(
-                "顯示前幾名",
-                1,
-                max(1, len(status_matrix)),
-                min(10, len(status_matrix)),
-                key="status_bar_count",
+            count = top_n_slider(
+                "顯示前幾名", len(status_matrix), "status_bar_count"
             )
             status_matrix = status_matrix.head(count)
             st.bar_chart(
