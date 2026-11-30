@@ -32,7 +32,7 @@ AQI_HISTORY_INDEX_URL = (
 HERO_IMAGE_PATH = Path(__file__).with_name("assets") / "clouds.jpg"
 
 st.set_page_config(
-    page_title="臺灣空氣品質監測｜即時與趨勢",
+    page_title="台灣空氣｜附近 AQI 與空品變化",
     page_icon="🌫️",
     layout="wide",
 )
@@ -1289,9 +1289,9 @@ st.html(
     </style>
     <section class="aqi-hero">
       <div class="aqi-hero__content">
-        <div class="aqi-hero__eyebrow"><i class="aqi-hero__dot"></i>TAIWAN AIR QUALITY · LIVE</div>
-        <h1>臺灣空氣品質監測</h1>
-        <p class="aqi-hero__subtitle">即時掌握各地空氣品質，追蹤污染變化，並比較區域與測站。</p>
+        <div class="aqi-hero__eyebrow"><i class="aqi-hero__dot"></i>台灣在地空品・即時與趨勢</div>
+        <h1>台灣空氣，現在怎麼樣？</h1>
+        <p class="aqi-hero__subtitle">查看附近測站 AQI，了解目前空氣狀況，再追蹤近期變化。</p>
         <div class="aqi-hero__meta">
           <span>{escape(source_note)}　最後成功抓取 {fetched:%Y/%m/%d %H:%M:%S}</span>
           <span>資料範圍　{times[0]:%m/%d %H:%M}–{times[-1]:%m/%d %H:%M}</span>
@@ -1326,26 +1326,34 @@ k1.metric(
     None if prev is None or pd.isna(prev)
     else f"{current_aqi - prev:+.1f}（較前一小時）",
     delta_color="inverse",
+    help="依目前時間與側欄篩選條件計算；變化值是相較前一個資料時段。",
 )
-k2.metric("最高測站 AQI", f"{worst['sitename']} {worst['aqi']:.0f}")
-k3.metric("AQI > 100 測站", int((snap["aqi"] > 100).sum()))
-k4.metric("空氣良好比例", f"{(snap['aqi'] <= 50).mean() * 100:.0f}%")
+k2.metric(
+    "最高測站 AQI",
+    f"{worst['sitename']} {worst['aqi']:.0f}",
+    help="目前篩選範圍內 AQI 最高的測站。",
+)
+k3.metric(
+    "AQI > 100 測站",
+    int((snap["aqi"] > 100).sum()),
+    help="目前篩選範圍內 AQI 超過 100 的測站數。",
+)
+k4.metric(
+    "空氣良好比例",
+    f"{(snap['aqi'] <= 50).mean() * 100:.0f}%",
+    help="目前篩選範圍內 AQI 不高於 50 的測站比例。",
+)
 
 
-tab_map, tab_trend, tab_history_compare, tab_cmp, tab_station, tab_station_time, tab_data = st.tabs(
-    ["即時概況", "時間趨勢", "歷史對比", "區域比較", "測站分析", "測站 AQI 時序", "資料明細"]
+tab_map, tab_history_compare, tab_trend, tab_cmp, tab_station, tab_station_time, tab_data = st.tabs(
+    ["現在與附近", "歷史對比", "時間趨勢", "區域比較", "測站分析", "縣市熱圖", "資料下載"]
 )
 
 
 # ---------- 地圖 ----------
 with tab_map:
     st.caption(
-        f"全台測站都會顯示；定位附近縣市以粗線標出。"
-        f"顏色代表{LABELS[metric]}級距，平面圖點大小或 3D 柱高代表數值高低。"
-        "定位後地圖會放大到附近區域；點任一縣市可聚焦，再點同一縣市恢復。"
-        "聚焦時其他縣市與測站調暗，聚焦測站會加亮並加粗標示。"
-        "可拖曳平移、滾輪縮放、按住右鍵旋轉。"
-        "縣市界線來源：內政部國土測繪中心。"
+        "先看目前各地測站，再用裝置定位查看附近空品；需要追蹤變化時，可切換到歷史影片。"
     )
 
     location_result = location_component(
@@ -1407,10 +1415,10 @@ with tab_map:
                 use_container_width=True,
             )
 
-    video_tab, interactive_map_tab = st.tabs(["AQI 時序影片", "互動測站地圖"])
+    interactive_map_tab, video_tab = st.tabs(["現在地圖", "歷史影片"])
     with video_tab:
         st.caption(
-            f"最近 {len(times)} 個資料時間點；影片範圍 {times[0]:%m/%d %H:%M}–"
+            f"播放最近 {len(times)} 個資料時間點；影片範圍 {times[0]:%m/%d %H:%M}–"
             f"{times[-1]:%m/%d %H:%M}。影片由 GitHub Actions 隨 AQI 快照更新。"
         )
         video_url = f"{AQI_VIDEO_URL}?v={int(fetched.timestamp())}"
@@ -1433,7 +1441,7 @@ with tab_map:
             "地圖樣式",
             ["測站平面圖", "3D AQI 柱狀圖"],
             horizontal=True,
-            index=1,
+            index=0,
             key="map_mode",
         )
         map_center = (23.7, 121.0)
@@ -1446,7 +1454,10 @@ with tab_map:
             map_center, map_zoom = county_view([focused_county])
         if focused_county:
             st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
-        st.caption(f"互動地圖顯示時間：{t_sel:%Y/%m/%d %H:%M}")
+        st.caption(
+            f"顯示時間：{t_sel:%Y/%m/%d %H:%M}。顏色代表 {LABELS[metric]}；"
+            "可拖曳平移、滾輪縮放，點縣市聚焦。"
+        )
         map_scroll_keeper(data={"mode": "restore", "revision": str(t_sel)}, key="map_scroll_keeper_restore")
         map_data = raw[
             (raw["publishtime"] == t_sel)
