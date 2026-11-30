@@ -5,7 +5,6 @@
 
 import base64
 import json
-import time
 from html import escape
 from math import asin, cos, log, pi, radians, sin, sqrt, tan
 from pathlib import Path
@@ -1092,8 +1091,73 @@ with tab_map:
         key="map_mode",
     )
 
+    map_animation_mode = st.toggle(
+        "動畫模式（關閉＝定格）",
+        value=False,
+        key="map_animation_mode",
+        help="關閉時定格在選擇的時間；開啟後可播放或暫停。",
+    )
+
+    if "map_frame_time" not in st.session_state:
+        st.session_state["map_frame_time"] = t_sel
+        st.session_state["map_frame_manual"] = False
+    elif "map_frame_manual" not in st.session_state:
+        st.session_state["map_frame_manual"] = False
+    elif st.session_state["map_frame_time"] not in times:
+        st.session_state["map_frame_time"] = times[-1]
+        st.session_state["map_frame_manual"] = False
+
+    if not st.session_state["map_frame_manual"]:
+        st.session_state["map_frame_time"] = t_sel
+
+    if not map_animation_mode:
+        st.session_state["map_is_playing"] = False
+
+    if map_animation_mode and st.session_state.get("map_is_playing", False):
+        tick = st_autorefresh(interval=800, key="map_animation_refresh")
+        last_tick = st.session_state.get("map_animation_last_tick")
+        if last_tick is None or tick < last_tick:
+            st.session_state["map_animation_last_tick"] = tick
+        elif tick > last_tick:
+            current_index = times.index(st.session_state["map_frame_time"])
+            next_index = (current_index + tick - last_tick) % len(times)
+            st.session_state["map_frame_time"] = times[next_index]
+            st.session_state["map_animation_last_tick"] = tick
+
+    def toggle_map_playback():
+        is_playing = st.session_state.get("map_is_playing", False)
+        st.session_state["map_is_playing"] = not is_playing
+        if not is_playing:
+            # Starting playback begins from the frame currently shown.
+            st.session_state["map_frame_manual"] = True
+            st.session_state["map_animation_last_tick"] = None
+
+    def pause_map_playback():
+        st.session_state["map_is_playing"] = False
+        st.session_state["map_frame_manual"] = True
+
+    if map_animation_mode:
+        st.button(
+            "⏸ 暫停" if st.session_state.get("map_is_playing", False) else "▶ 播放",
+            on_click=toggle_map_playback,
+            key="map_playback_button",
+            disabled=len(times) < 2,
+        )
+
+    if len(times) > 1:
+        map_frame_time = st.select_slider(
+            "地圖時間軸",
+            options=times,
+            format_func=lambda value: f"{value:%m/%d %H:%M}",
+            key="map_frame_time",
+            on_change=pause_map_playback,
+        )
+    else:
+        map_frame_time = times[0]
+        st.caption(f"資料只有一個時間點：{map_frame_time:%m/%d %H:%M}")
+
     map_data = raw[
-        (raw["publishtime"] == t_sel)
+        (raw["publishtime"] == map_frame_time)
         & raw["aqi"].ge(aqi_min)
         & raw["status"].isin(status_pick)
     ]
@@ -1136,41 +1200,19 @@ with tab_map:
     if focused_county:
         st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
 
-    play = st.button("▶ 播放這段時間的地圖動畫")
-    caption_slot = st.empty()
-    caption_slot.caption(" ")
-    map_slot = st.empty()
-
-    if play:
-        for timestamp in times:
-            frame = raw[
-                (raw["publishtime"] == timestamp)
-                & raw["aqi"].ge(aqi_min)
-                & raw["status"].isin(status_pick)
-            ]
-            caption_slot.markdown(
-                f"**{timestamp:%m/%d %H:%M}**　"
-                f"{LABELS[metric]}　測站 {len(frame)}"
-            )
-            draw_map(
-                frame, metric, low, high, map_slot,
-                zoom=map_zoom,
-                center=map_center,
-                map_mode=map_mode,
-                highlighted_counties=highlighted_counties,
-                focused_county=focused_county,
-                selectable=False,
-            )
-            time.sleep(0.8)
-    else:
-        draw_map(
-            map_data, metric, low, high, map_slot,
-            zoom=map_zoom,
-            center=map_center,
-            map_mode=map_mode,
-            highlighted_counties=highlighted_counties,
-            focused_county=focused_county,
-        )
+    st.caption(
+        f"**{map_frame_time:%m/%d %H:%M}**　"
+        f"{LABELS[metric]}　測站 {len(map_data)}"
+    )
+    draw_map(
+        map_data, metric, low, high,
+        zoom=map_zoom,
+        center=map_center,
+        map_mode=map_mode,
+        highlighted_counties=highlighted_counties,
+        focused_county=focused_county,
+        selectable=not st.session_state.get("map_is_playing", False),
+    )
 
 
 # ---------- 趨勢 ----------
