@@ -519,7 +519,6 @@ def draw_map(
     slot,
     zoom: float = 6.4,
     center: tuple[float, float] = (23.7, 121.0),
-    map_mode: str = "3D AQI 柱狀圖",
     highlighted_counties: list[str] | None = None,
     focused_county: str | None = None,
     selectable: bool = True,
@@ -546,14 +545,6 @@ def draw_map(
         if high != low
         else pd.Series(0.5, index=data.index)
     )
-    data["elevation"] = (
-        pd.to_numeric(data[metric], errors="coerce")
-        .clip(lower=0)
-        .fillna(0)
-        .astype(float)
-    )
-    if focused_county:
-        data.loc[data["county"] == focused_county, "elevation"] *= 1.4
     data["radius_m"] = 2500 + ratio * 6500
     data["size_m"] = 100 + ratio * 900
 
@@ -568,44 +559,22 @@ def draw_map(
         )
         return
 
-    if map_mode == "測站平面圖":
-        layer = pdk.Layer(
-            "ScatterplotLayer",
-            data=data[
-                [
-                    "sitename", "county", "status", "latitude", "longitude",
-                    "rgba", "val", "radius_m",
-                ]
-            ],
-            get_position="[longitude, latitude]",
-            get_fill_color="rgba",
-            get_radius="radius_m",
-            radius_min_pixels=5,
-            radius_max_pixels=16,
-            pickable=True,
-            id="aqi-stations",
-        )
-    else:
-        layer = pdk.Layer(
-            "ColumnLayer",
-            data=data[
-                [
-                    "sitename", "county", "status", "latitude", "longitude",
-                    "rgba", "val", "elevation",
-                ]
-            ],
-            get_position="[longitude, latitude]",
-            get_elevation="elevation",
-            elevation_scale=70,
-            get_fill_color="rgba",
-            get_radius=2200,
-            radius_min_pixels=4,
-            radius_max_pixels=14,
-            extruded=True,
-            material=True,
-            pickable=True,
-            id="aqi-stations",
-        )
+    layer = pdk.Layer(
+        "ScatterplotLayer",
+        data=data[
+            [
+                "sitename", "county", "status", "latitude", "longitude",
+                "rgba", "val", "radius_m",
+            ]
+        ],
+        get_position="[longitude, latitude]",
+        get_fill_color="rgba",
+        get_radius="radius_m",
+        radius_min_pixels=5,
+        radius_max_pixels=16,
+        pickable=True,
+        id="aqi-stations",
+    )
 
     boundary_features = load_county_boundaries()
     highlighted = set(highlighted_counties or [])
@@ -713,7 +682,7 @@ def draw_map(
             latitude=center[0],
             longitude=center[1],
             zoom=zoom,
-            pitch=58 if map_mode == "3D AQI 柱狀圖" else 0,
+            pitch=0,
             bearing=0,
         ),
         tooltip={
@@ -728,7 +697,7 @@ def draw_map(
         chart_key = (
             "air_quality_county_map_"
             f"{st.session_state.get('map_selection_epoch', 0)}_"
-            f"{'flat' if map_mode == '測站平面圖' else '3d'}_"
+            "flat_"
             f"{focused_county or 'all'}"
         )
         event = slot.pydeck_chart(
@@ -1437,13 +1406,6 @@ with tab_map:
             )
 
     with interactive_map_tab:
-        map_mode = st.radio(
-            "地圖樣式",
-            ["測站平面圖", "3D AQI 柱狀圖"],
-            horizontal=True,
-            index=0,
-            key="map_mode",
-        )
         map_center = (23.7, 121.0)
         map_zoom = 6.4
         highlighted_counties = st.session_state.get("nearby_counties", [])
@@ -1472,7 +1434,6 @@ with tab_map:
             st.empty(),
             zoom=map_zoom,
             center=map_center,
-            map_mode=map_mode,
             highlighted_counties=highlighted_counties,
             focused_county=focused_county,
             selectable=True,
@@ -1733,7 +1694,11 @@ with tab_cmp:
 
         bar_content = st.selectbox(
             "圖表內容",
-            ["平均 AQI 排名", "空氣品質狀態測站數"],
+            [
+                "平均 AQI 排名",
+                "各縣市／區域／測站狀態數",
+                "全台空品狀態分布",
+            ],
         )
         bar_orientation = st.radio(
             "長條方向",
@@ -1750,7 +1715,7 @@ with tab_cmp:
         bar_stack_label = st.selectbox(
             "系列呈現方式",
             list(bar_stack_options),
-            disabled=bar_content != "空氣品質狀態測站數",
+            disabled=bar_content != "各縣市／區域／測站狀態數",
         )
         if bar_content == "平均 AQI 排名":
             order = st.radio(
@@ -1766,7 +1731,7 @@ with tab_cmp:
                 rank.head(count),
                 horizontal=(bar_orientation == "橫向"),
             )
-        else:
+        elif bar_content == "各縣市／區域／測站狀態數":
             status_matrix = snap.groupby(
                 [group_column, "status"]
             ).size().unstack(fill_value=0).reindex(columns=status_opts, fill_value=0)
@@ -1782,89 +1747,76 @@ with tab_cmp:
                 horizontal=(bar_orientation == "橫向"),
                 stack=bar_stack_options[bar_stack_label],
             )
+        else:
+            status_counts = snap["status"].value_counts().reindex(
+                status_opts, fill_value=0
+            )
+            st.bar_chart(status_counts, horizontal=(bar_orientation == "橫向"))
 
     with column2:
-        st.subheader("污染物與空氣品質的關聯")
+        with st.expander("進階分析：污染物與 AQI 關聯", expanded=False):
+            st.caption("用散佈圖探索指標是否一起變動；相關不代表因果。")
+            options = list(metrics)
 
-        options = list(metrics)
+            x_metric = st.selectbox(
+                "X 軸",
+                options,
+                index=options.index("wind_speed") if "wind_speed" in options else 0,
+                format_func=LABELS.get,
+            )
+            y_metric = st.selectbox(
+                "Y 軸",
+                options,
+                index=options.index("pm25") if "pm25" in options else 0,
+                format_func=LABELS.get,
+                key="y_axis",
+            )
+            category_column = st.selectbox(
+                "測站分類",
+                ["status", "region"],
+                format_func={"region": "區域", "status": "空品狀態"}.get,
+            )
+            points = snap.dropna(subset=[x_metric, y_metric]).copy()
+            category_label = {"status": "空品狀態", "region": "區域"}[category_column]
+            points[category_label] = points[category_column].fillna("未分類").astype(str)
+            size_options = [m for m in options if m not in {x_metric, y_metric}] or options
+            size_metric = st.selectbox(
+                "點大小依據指標",
+                size_options,
+                format_func=LABELS.get,
+            )
+            points["_scatter_size"] = pd.to_numeric(
+                points[size_metric], errors="coerce"
+            ).fillna(0).clip(lower=0)
+            x_label = LABELS[x_metric]
+            y_label = LABELS[y_metric]
+            size_label = f"點大小：{LABELS[size_metric]}"
+            points[x_label] = points[x_metric]
+            points[y_label] = points[y_metric]
+            points[size_label] = points["_scatter_size"]
 
-        x_metric = st.selectbox(
-            "X 軸",
-            options,
-            index=options.index("wind_speed") if "wind_speed" in options else 0,
-            format_func=LABELS.get,
-        )
-
-        y_metric = st.selectbox(
-            "Y 軸",
-            options,
-            index=options.index("pm25") if "pm25" in options else 0,
-            format_func=LABELS.get,
-            key="y_axis",
-        )
-
-        category_column = st.selectbox(
-            "測站分類",
-            ["status", "region"],
-            format_func={
-                "region": "區域",
-                "status": "空品狀態",
-            }.get,
-        )
-        points = snap.dropna(subset=[x_metric, y_metric]).copy()
-        category_label = {"status": "空品狀態", "region": "區域"}[category_column]
-        points[category_label] = points[category_column].fillna("未分類").astype(str)
-        size_options = [m for m in options if m not in {x_metric, y_metric}] or options
-        size_metric = st.selectbox(
-            "點大小依據指標",
-            size_options,
-            format_func=LABELS.get,
-        )
-        points["_scatter_size"] = pd.to_numeric(
-            points[size_metric],
-            errors="coerce",
-        ).fillna(0).clip(lower=0)
-        x_label = LABELS[x_metric]
-        y_label = LABELS[y_metric]
-        size_label = f"點大小：{LABELS[size_metric]}"
-        points[x_label] = points[x_metric]
-        points[y_label] = points[y_metric]
-        points[size_label] = points["_scatter_size"]
-
-        if len(points) > 2 and x_metric != y_metric:
-            correlation = points[[x_metric, y_metric]].corr().iloc[0, 1]
-            st.caption(
-                f"相關係數 r = {correlation:.2f}（{len(points)} 個測站）"
+            if len(points) > 2 and x_metric != y_metric:
+                correlation = points[[x_metric, y_metric]].corr().iloc[0, 1]
+                st.caption(f"相關係數 r = {correlation:.2f}（{len(points)} 個測站）")
+            st.scatter_chart(
+                points,
+                x=x_label,
+                y=y_label,
+                color=category_label,
+                size=size_label,
             )
 
-        st.scatter_chart(
-            points,
-            x=x_label,
-            y=y_label,
-            color=category_label,
-            size=size_label,
-        )
-
-    column3, column4 = st.columns(2)
-
-    with column3:
-        st.subheader("各空氣品質等級測站數")
-        status_counts = snap["status"].value_counts().reindex(status_opts).dropna()
-        st.bar_chart(status_counts)
-
-    with column4:
-        st.subheader("目前主要污染物")
-        pollutants = (
-            snap["pollutant"]
-            .replace(r"^\s*$", pd.NA, regex=True)
-            .dropna()
-            .value_counts()
-        )
-
-        if pollutants.empty:
-            st.info("這個時間點沒有測站標示主要污染物（代表空氣品質良好）。")
-        else:
-            st.bar_chart(pollutants)
+    st.subheader("目前主要污染物")
+    pollutants = (
+        snap["pollutant"]
+        .replace(r"^\s*$", pd.NA, regex=True)
+        .dropna()
+        .value_counts()
+    )
+    if pollutants.empty:
+        st.info("這個時間點沒有測站標示主要污染物（代表空氣品質良好）。")
+    else:
+        st.bar_chart(pollutants, horizontal=True)
 
 
 # ---------- 單一測站 ----------
