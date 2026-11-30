@@ -62,26 +62,53 @@ location_component = st.components.v2.component(
     export default function({ parentElement, setStateValue, data }) {
         const button = parentElement.querySelector("#locate");
         if (data?.located) button.textContent = "📍 已定位｜重新定位附近測站";
+
+        const reportError = (error) => {
+            const messages = {
+                1: "定位權限遭拒，請確認瀏覽器允許此網站取得位置。",
+                2: "瀏覽器仍無法取得裝置座標。",
+                3: "定位逾時，請稍後重試。",
+            };
+            setStateValue("error", {
+                message: messages[error.code] || error.message || "無法取得位置。",
+                code: error.code,
+            });
+            button.disabled = false;
+            button.textContent = "📍 重新定位附近測站";
+        };
+
+        const savePosition = ({coords}) => {
+            button.disabled = false;
+            button.textContent = "📍 定位成功｜更新附近測站";
+            setStateValue("error", null);
+            setStateValue("location", {
+                latitude: coords.latitude,
+                longitude: coords.longitude,
+                accuracy: coords.accuracy,
+                requestedAt: Date.now()
+            });
+        };
+
         button.onclick = () => {
             if (!navigator.geolocation) {
-                setStateValue("error", {message: "此瀏覽器不支援定位功能。"});
+                reportError({code: 0, message: "此瀏覽器不支援定位功能。"});
                 return;
             }
             button.disabled = true;
             button.textContent = "正在取得位置…";
             navigator.geolocation.getCurrentPosition(
-                ({coords}) => {
-                    setStateValue("location", {
-                        latitude: coords.latitude,
-                        longitude: coords.longitude,
-                        accuracy: coords.accuracy,
-                        requestedAt: Date.now()
-                    });
-                },
+                savePosition,
                 (error) => {
-                    setStateValue("error", {message: error.message});
-                    button.disabled = false;
-                    button.textContent = "📍 重新定位附近測站";
+                    if (error.code === 2 || error.code === 3) {
+                        button.textContent = "正在以高精度重新定位…";
+                        navigator.geolocation.getCurrentPosition(
+                            savePosition,
+                            reportError,
+                            {enableHighAccuracy: true, timeout: 30000, maximumAge: 0}
+                        );
+                    } else {
+                        reportError(error);
+                    }
                 },
                 {enableHighAccuracy: false, timeout: 10000, maximumAge: 300000}
             );
@@ -1170,8 +1197,39 @@ with tab_map:
         )
     if st.session_state.get("nearby_location_error"):
         st.warning(
-            "無法取得位置。請確認瀏覽器已允許定位，或繼續使用全台測站地圖。"
+            f"無法取得位置：{st.session_state['nearby_location_error']} "
+            "請確認瀏覽器定位服務或重試，或繼續使用全台測站地圖。"
         )
+
+    location = st.session_state.get("nearby_location")
+    if location and times:
+        latest_sites = raw[raw["publishtime"] == times[-1]]
+        nearby_latest = nearest_stations(
+            latest_sites,
+            float(location["latitude"]),
+            float(location["longitude"]),
+        ).head(5)
+        if nearby_latest.empty:
+            st.info("已取得位置，但最新資料中沒有可計算距離的測站座標。")
+        else:
+            st.subheader("📍 你附近的五個測站")
+            st.caption(f"以最新資料時間 {times[-1]:%m/%d %H:%M} 計算，未受 AQI 篩選影響。")
+            nearby_display = nearby_latest.copy()
+            nearby_display["距離（公里）"] = nearby_display["距離（公里）"].round(1)
+            st.dataframe(
+                nearby_display[
+                    ["county", "sitename", "距離（公里）", "aqi", "status"]
+                ].rename(
+                    columns={
+                        "county": "縣市",
+                        "sitename": "測站",
+                        "aqi": "AQI",
+                        "status": "狀態",
+                    }
+                ),
+                hide_index=True,
+                use_container_width=True,
+            )
 
     map_mode = st.radio(
         "地圖樣式",
@@ -1187,7 +1245,6 @@ with tab_map:
     ]
     map_center = (23.7, 121.0)
     map_zoom = 6.4
-    location = st.session_state.get("nearby_location")
     highlighted_counties = st.session_state.get("nearby_counties", [])
     focused_county = st.session_state.get("map_focus_county")
     if highlighted_counties:
@@ -1202,33 +1259,6 @@ with tab_map:
             key="map_playback_button",
             disabled=len(times) < 2,
         )
-
-        if location:
-            lat, lon = location["latitude"], location["longitude"]
-            nearby = nearest_stations(map_data, lat, lon)
-            if nearby.empty:
-                st.info("目前條件下沒有可定位的測站，請調整 AQI 或狀態篩選。")
-            else:
-                st.subheader("📍 你附近的空品測站")
-                st.caption(
-                    "依距離列出最近 5 站；附近縣市以粗線標示，其餘縣市和測站仍完整顯示。"
-                )
-                nearby_display = nearby.head(5).copy()
-                nearby_display["距離（公里）"] = nearby_display["距離（公里）"].round(1)
-                st.dataframe(
-                    nearby_display[
-                        ["county", "sitename", "距離（公里）", "aqi", "status"]
-                    ].rename(
-                        columns={
-                            "county": "縣市",
-                            "sitename": "測站",
-                            "aqi": "AQI",
-                            "status": "狀態",
-                        }
-                    ),
-                    hide_index=True,
-                    use_container_width=True,
-                )
 
         if focused_county:
             st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
