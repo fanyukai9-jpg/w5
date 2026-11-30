@@ -22,7 +22,7 @@ except ImportError:  # 沒有 pydeck 就退回 st.map
     pdk = None
 
 
-API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_488"
+API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_432"
 AQI_SNAPSHOT_URL = "https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/current.json"
 HERO_IMAGE_PATH = Path(__file__).with_name("assets") / "clouds.jpg"
 

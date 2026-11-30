@@ -10,7 +10,7 @@ from pathlib import Path
 import requests
 
 
-API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_488"
+API_URL = "https://data.moenv.gov.tw/api/v2/aqx_p_432"
 HISTORY_LIMIT = 48
 RETENTION = timedelta(hours=48)
 
