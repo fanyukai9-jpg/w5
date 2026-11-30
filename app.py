@@ -1401,15 +1401,6 @@ with tab_map:
         index=1,
         key="map_mode",
     )
-    map_animation_mode = st.toggle(
-        "動畫模式（關閉＝定格）",
-        value=False,
-        key="map_animation_mode",
-        help="關閉時可拖曳時間軸查看單一時間；開啟後可播放或暫停。",
-    )
-    if not map_animation_mode:
-        st.session_state["map_is_playing"] = False
-
     if "map_frame_manual" not in st.session_state:
         st.session_state["map_frame_manual"] = False
     selected_map_time = t_sel if t_sel in times else times[-1]
@@ -1421,18 +1412,36 @@ with tab_map:
         )
 
     def toggle_map_playback():
-        st.session_state["map_is_playing"] = not st.session_state.get(
-            "map_is_playing", False
-        )
+        is_playing = st.session_state.get("map_is_playing", False)
+        if not is_playing and int(st.session_state.get("map_timeline_index", 0)) >= len(times) - 1:
+            st.session_state["map_timeline_index"] = 0
+        st.session_state["map_is_playing"] = not is_playing
         st.session_state["map_frame_manual"] = True
+        st.rerun(scope="app")
 
-    if map_animation_mode:
-        st.button(
-            "⏸ 暫停" if st.session_state.get("map_is_playing", False) else "▶ 播放",
-            on_click=toggle_map_playback,
-            key="map_playback_toggle",
-            disabled=len(times) < 2,
+    def change_map_frame(offset):
+        st.session_state["map_is_playing"] = False
+        st.session_state["map_frame_manual"] = True
+        st.session_state["map_timeline_index"] = max(
+            0,
+            min(
+                int(st.session_state.get("map_timeline_index", 0)) + offset,
+                len(times) - 1,
+            ),
         )
+        st.rerun(scope="app")
+
+    def handle_timeline_change():
+        st.session_state["map_frame_manual"] = True
+        st.session_state["map_is_playing"] = False
+        st.rerun(scope="app")
+
+    playback_speed = st.session_state.get("map_playback_speed", 1.0)
+    fragment_interval = (
+        1 / float(playback_speed)
+        if st.session_state.get("map_is_playing", False)
+        else None
+    )
 
     map_center = (23.7, 121.0)
     map_zoom = 6.4
@@ -1443,19 +1452,15 @@ with tab_map:
     if focused_county:
         map_center, map_zoom = county_view([focused_county])
 
-    fragment_interval = (
-        1
-        if map_animation_mode and st.session_state.get("map_is_playing", False)
-        else None
-    )
-
     @st.fragment(run_every=fragment_interval)
     def render_map_playback():
         if st.session_state.get("map_is_playing", False) and len(times) > 1:
             current_index = int(st.session_state["map_timeline_index"])
-            st.session_state["map_timeline_index"] = (
-                current_index + 1
-            ) % len(times)
+            if current_index >= len(times) - 1:
+                st.session_state["map_is_playing"] = False
+                st.rerun(scope="app")
+            else:
+                st.session_state["map_timeline_index"] = current_index + 1
 
         map_scroll_keeper(
             data={
@@ -1465,29 +1470,63 @@ with tab_map:
             key="map_scroll_keeper_restore",
         )
 
-        def handle_timeline_change():
-            st.session_state["map_frame_manual"] = True
-            st.session_state["map_is_playing"] = False
-            st.rerun(scope="app")
-
-        if len(times) > 1:
+        player_controls = st.columns([0.85, 0.85, 7, 1.6, 0.85])
+        with player_controls[0]:
+            st.button(
+                "⏸" if st.session_state.get("map_is_playing", False) else "▶",
+                on_click=toggle_map_playback,
+                key="map_playback_toggle",
+                disabled=len(times) < 2,
+                help="暫停" if st.session_state.get("map_is_playing", False) else "播放",
+                use_container_width=True,
+            )
+        with player_controls[1]:
+            st.button(
+                "◀",
+                on_click=change_map_frame,
+                args=(-1,),
+                key="map_previous_frame",
+                disabled=len(times) < 2,
+                help="上一個時間點",
+                use_container_width=True,
+            )
+        with player_controls[2]:
             map_timeline_index = st.slider(
-                "歷史時間軸",
+                "播放時間軸",
                 min_value=0,
-                max_value=len(times) - 1,
+                max_value=max(0, len(times) - 1),
                 step=1,
                 format="%d",
                 key="map_timeline_index",
                 on_change=handle_timeline_change,
-                help="拖曳進度條切換歷史資料時間。",
+                label_visibility="collapsed",
+                help="拖曳時間軸，直接跳到任一筆歷史資料。",
             )
-        else:
-            map_timeline_index = 0
+        with player_controls[3]:
+            st.selectbox(
+                "播放速度",
+                [0.5, 1.0, 2.0, 4.0],
+                format_func=lambda value: f"{value:g}×",
+                key="map_playback_speed",
+                label_visibility="collapsed",
+                on_change=lambda: st.rerun(scope="app"),
+                help="播放速度",
+            )
+        with player_controls[4]:
+            st.button(
+                "▶|",
+                on_click=change_map_frame,
+                args=(1,),
+                key="map_next_frame",
+                disabled=len(times) < 2,
+                help="下一個時間點",
+                use_container_width=True,
+            )
 
         map_frame_time = times[int(map_timeline_index)]
         st.caption(
-            f"顯示時間：{map_frame_time:%m/%d %H:%M}　"
-            f"進度 {int(map_timeline_index) + 1}/{len(times)}"
+            f"{map_frame_time:%Y/%m/%d %H:%M}　·　"
+            f"{int(map_timeline_index) + 1} / {len(times)} 個時間點"
         )
         map_data = raw[
             (raw["publishtime"] == map_frame_time)
