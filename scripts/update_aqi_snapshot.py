@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -49,6 +50,11 @@ def prune_history(history_dir, now):
     return min(len(entries), HISTORY_LIMIT)
 
 
+def safe_error_detail(error, api_key):
+    detail = str(error).replace(api_key, "[REDACTED]")
+    return re.sub(r"(?i)(api_key=)[^&\s)]+", r"\1[REDACTED]", detail)[:500]
+
+
 def main(output_dir):
     api_key = os.environ.get("MOENV_API_KEY", "").strip()
     if not api_key:
@@ -82,9 +88,13 @@ def main(output_dir):
         except requests.RequestException as error:
             if attempt == 2:
                 raise RuntimeError(
-                    f"Could not reach MOENV API ({type(error).__name__})."
+                    f"Could not reach MOENV API ({type(error).__name__}): "
+                    f"{safe_error_detail(error, api_key)}"
                 ) from None
-            print(f"MOENV API request failed; retrying ({attempt + 1}/3).")
+            print(
+                f"MOENV API request failed ({safe_error_detail(error, api_key)}); "
+                f"retrying ({attempt + 1}/3)."
+            )
             time.sleep(5 * (attempt + 1))
         except ValueError:
             raise RuntimeError("MOENV API returned invalid JSON.") from None
