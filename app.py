@@ -87,6 +87,7 @@ location_component = st.components.v2.component(
                     ({coords}) => {
                         button.disabled = false;
                         button.textContent = "📍 定位成功｜更新附近測站";
+                        setStateValue("error", null);
                         setStateValue("location", {
                             latitude: coords.latitude,
                             longitude: coords.longitude,
@@ -961,48 +962,6 @@ metrics = [metric for metric in LABELS if metric in raw.columns]
 times = sorted(raw["publishtime"].dropna().unique())
 times = [pd.Timestamp(value) for value in times]
 
-# 定位完成後，記錄最近測站所在縣市及其相鄰縣市作為地圖的預設視野。
-locator_state = st.session_state.get("nearby_location_component")
-component_location = (
-    locator_state.get("location")
-    if isinstance(locator_state, dict)
-    else getattr(locator_state, "location", None)
-)
-if component_location:
-    st.session_state["nearby_location"] = component_location
-location = st.session_state.get("nearby_location")
-if location:
-    location_token = (
-        round(float(location["latitude"]), 4),
-        round(float(location["longitude"]), 4),
-        location.get("requestedAt"),
-    )
-    if location_token != st.session_state.get("applied_location_token"):
-        latest_sites = raw[raw["publishtime"] == times[-1]]
-        closest = nearest_stations(
-            latest_sites,
-            float(location["latitude"]),
-            float(location["longitude"]),
-        )
-        if not closest.empty:
-            anchor_county = str(closest.iloc[0]["county"])
-            nearby_counties = [
-                anchor_county,
-                *COUNTY_NEIGHBORS.get(anchor_county, []),
-            ]
-            available_counties = set(raw["county"].dropna().unique())
-            nearby_counties = sorted(
-                set(nearby_counties) & available_counties
-            )
-            st.session_state["nearby_anchor_county"] = anchor_county
-            st.session_state["nearby_counties"] = nearby_counties
-            st.session_state["applied_location_token"] = location_token
-            st.session_state["map_focus_county"] = None
-            st.session_state["map_selection_epoch"] = (
-                st.session_state.get("map_selection_epoch", 0) + 1
-            )
-
-
 # ---------- 側邊欄：篩選條件 ----------
 regions_all = [
     region
@@ -1261,6 +1220,52 @@ with tab_map:
             f"無法取得位置：{st.session_state['nearby_location_error']} "
             "請確認瀏覽器定位權限或裝置定位服務，或繼續使用全台測站地圖。"
         )
+
+    # 元件回傳座標後，立即找最近測站並更新地圖視野，不等待下一次整頁重跑。
+    location = st.session_state.get("nearby_location")
+    if location and times:
+        location_token = (
+            round(float(location["latitude"]), 4),
+            round(float(location["longitude"]), 4),
+            location.get("requestedAt"),
+        )
+        if location_token != st.session_state.get("applied_location_token"):
+            latest_sites = raw[raw["publishtime"] == times[-1]]
+            closest = nearest_stations(
+                latest_sites,
+                float(location["latitude"]),
+                float(location["longitude"]),
+            )
+            if not closest.empty:
+                anchor_county = str(closest.iloc[0]["county"])
+                nearby_counties = [
+                    anchor_county,
+                    *COUNTY_NEIGHBORS.get(anchor_county, []),
+                ]
+                available_counties = set(raw["county"].dropna().unique())
+                nearby_counties = sorted(
+                    set(nearby_counties) & available_counties
+                )
+                st.session_state["nearby_anchor_county"] = anchor_county
+                st.session_state["nearby_anchor_station"] = str(
+                    closest.iloc[0]["sitename"]
+                )
+                st.session_state["nearby_anchor_distance_km"] = float(
+                    closest.iloc[0]["距離（公里）"]
+                )
+                st.session_state["nearby_counties"] = nearby_counties
+                st.session_state["applied_location_token"] = location_token
+                st.session_state["map_focus_county"] = None
+                st.session_state["map_selection_epoch"] = (
+                    st.session_state.get("map_selection_epoch", 0) + 1
+                )
+        if st.session_state.get("nearby_anchor_county"):
+            st.caption(
+                "定位成功｜最近測站："
+                f"{st.session_state['nearby_anchor_county']} "
+                f"{st.session_state.get('nearby_anchor_station', '')}"
+                f"（約 {st.session_state.get('nearby_anchor_distance_km', 0):.1f} 公里）"
+            )
 
     map_mode = st.radio(
         "地圖樣式",
