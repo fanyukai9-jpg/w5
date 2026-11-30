@@ -1473,6 +1473,52 @@ tab_map, tab_history, tab_analysis = st.tabs(
     on_change="rerun",
     key="main_tabs",
 )
+st.html(
+    """
+    <style>
+      .st-key-main_tabs [role="tablist"] {
+        gap: .25rem;
+        padding: .35rem .55rem 0;
+        border: 1px solid var(--border-color);
+        border-radius: .8rem .8rem 0 0;
+        background: var(--secondary-background-color);
+      }
+      .st-key-main_tabs [role="tab"] {
+        min-height: 2.75rem;
+        padding: .65rem 1rem;
+        font-size: 1rem;
+        font-weight: 650;
+      }
+      .st-key-main_tabs [role="tab"][aria-selected="true"] {
+        border-radius: .55rem .55rem 0 0;
+        background: var(--background-color);
+        color: var(--primary-color);
+        font-weight: 750;
+      }
+      .st-key-history_tabs [role="tablist"],
+      .st-key-analysis_tabs [role="tablist"] {
+        gap: .2rem;
+        margin-top: .65rem;
+        padding: .25rem .65rem 0;
+        border-left: 3px solid var(--primary-color);
+        background: var(--secondary-background-color);
+      }
+      .st-key-history_tabs [role="tab"],
+      .st-key-analysis_tabs [role="tab"] {
+        min-height: 2.35rem;
+        padding: .5rem .8rem;
+        font-size: .9rem;
+        font-weight: 500;
+      }
+      .st-key-history_tabs [role="tab"][aria-selected="true"],
+      .st-key-analysis_tabs [role="tab"][aria-selected="true"] {
+        color: var(--primary-color);
+        font-weight: 700;
+      }
+    </style>
+    """,
+    width="stretch",
+)
 
 # ---------- 標題與指標 ----------
 if summary_snap.empty:
