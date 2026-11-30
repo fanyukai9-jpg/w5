@@ -1846,43 +1846,49 @@ with tab_history:
         )
 
     st.markdown("#### 搜尋歷史資料")
-    start_group, end_group = st.columns(2, vertical_alignment="bottom")
-    start_date_column, start_time_column = start_group.columns(
-        [1.5, 0.8], vertical_alignment="bottom"
-    )
-    end_date_column, end_time_column = end_group.columns(
-        [1.5, 0.8], vertical_alignment="bottom"
-    )
-    start_date_column.date_input(
-        "開始日期",
-        min_value=earliest_calendar_date,
-        max_value=latest_current_date,
-        key="history_search_start_date",
-    )
-    hour_options = [time(hour) for hour in range(24)]
-    start_time_column.selectbox(
-        "開始時刻",
-        hour_options,
-        format_func=lambda value: value.strftime("%H:%M"),
-        key="history_search_start_time",
-    )
-    end_date_column.date_input(
-        "結束日期",
-        min_value=earliest_calendar_date,
-        max_value=latest_current_date,
-        key="history_search_end_date",
-    )
-    end_time_column.selectbox(
-        "結束時刻",
-        hour_options,
-        format_func=lambda value: value.strftime("%H:%M"),
-        key="history_search_end_time",
-    )
-    st.button(
-        "搜尋",
-        use_container_width=True,
-        on_click=apply_history_query,
-    )
+    with st.container(border=True):
+        start_group, end_group, search_group = st.columns(
+            [2.2, 2.2, 0.7], vertical_alignment="bottom"
+        )
+        start_group.markdown("**開始**")
+        start_date_column, start_time_column = start_group.columns(
+            [1.5, 0.8], vertical_alignment="bottom"
+        )
+        start_date_column.date_input(
+            "日期",
+            min_value=earliest_calendar_date,
+            max_value=latest_current_date,
+            key="history_search_start_date",
+        )
+        hour_options = [time(hour) for hour in range(24)]
+        start_time_column.selectbox(
+            "時刻",
+            hour_options,
+            format_func=lambda value: value.strftime("%H:%M"),
+            key="history_search_start_time",
+        )
+
+        end_group.markdown("**結束**")
+        end_date_column, end_time_column = end_group.columns(
+            [1.5, 0.8], vertical_alignment="bottom"
+        )
+        end_date_column.date_input(
+            "日期",
+            min_value=earliest_calendar_date,
+            max_value=latest_current_date,
+            key="history_search_end_date",
+        )
+        end_time_column.selectbox(
+            "時刻",
+            hour_options,
+            format_func=lambda value: value.strftime("%H:%M"),
+            key="history_search_end_time",
+        )
+        search_group.button(
+            "搜尋",
+            use_container_width=True,
+            on_click=apply_history_query,
+        )
 
     staged_start = pd.Timestamp(
         datetime.combine(
