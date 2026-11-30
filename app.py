@@ -259,8 +259,11 @@ history_datetime_range_component = st.components.v2.component(
             input.min = data.min;
             input.max = data.max;
         }
-        if (data.start && start.value !== data.start) start.value = data.start;
-        if (data.end && end.value !== data.end) end.value = data.end;
+        if (!start.dataset.initialized) {
+            if (data.start) start.value = data.start;
+            if (data.end) end.value = data.end;
+            start.dataset.initialized = "true";
+        }
 
         const publishRange = () => {
             if (!start.value || !end.value) return;
