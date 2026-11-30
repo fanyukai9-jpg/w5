@@ -89,6 +89,65 @@ location_component = st.components.v2.component(
     """,
 )
 
+map_scroll_keeper = st.components.v2.component(
+    name="air_quality_map_scroll_keeper",
+    html="",
+    css=":host { display: none !important; }",
+    js="""
+    export default function({ data }) {
+        const key = "__airQualityMapScrollKeeper";
+        const keeper = window[key] || (window[key] = {
+            scrollY: window.scrollY,
+            userIntentUntil: 0,
+            userAction: 0,
+            listening: false,
+            restoring: false,
+        });
+
+        if (data?.mode === "watch" && !keeper.listening) {
+            const markUserIntent = () => {
+                keeper.userIntentUntil = Date.now() + 1200;
+                keeper.userAction += 1;
+            };
+            window.addEventListener("wheel", markUserIntent, {passive: true});
+            window.addEventListener("touchstart", markUserIntent, {passive: true});
+            window.addEventListener("pointerdown", markUserIntent, {passive: true});
+            window.addEventListener("keydown", (event) => {
+                if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) {
+                    markUserIntent();
+                }
+            });
+            window.addEventListener("scroll", () => {
+                if (!keeper.restoring && Date.now() <= keeper.userIntentUntil) {
+                    keeper.scrollY = window.scrollY;
+                }
+            }, {passive: true});
+            keeper.listening = true;
+        }
+
+        if (data?.mode === "restore") {
+            const savedScrollY = keeper.scrollY;
+            const userActionAtStart = keeper.userAction;
+            const restore = () => {
+                if (keeper.userAction !== userActionAtStart) return;
+                keeper.restoring = true;
+                window.scrollTo(0, savedScrollY);
+                requestAnimationFrame(() => {
+                    if (keeper.userAction === userActionAtStart) {
+                        window.scrollTo(0, savedScrollY);
+                    }
+                    keeper.restoring = false;
+                });
+            };
+            requestAnimationFrame(restore);
+            window.setTimeout(restore, 80);
+        }
+    };
+    """,
+)
+
+map_scroll_keeper(data={"mode": "watch"}, key="map_scroll_keeper_watch")
+
 ALIASES = {
     "pm2.5": "pm25",
     "pm2_5": "pm25",
@@ -1249,6 +1308,14 @@ with tab_map:
                 next_index = (current_index + 1) % len(times)
                 st.session_state["map_frame_time"] = times[next_index]
                 st.session_state["map_animation_last_tick"] = last_tick + 1
+
+            map_scroll_keeper(
+                data={
+                    "mode": "restore",
+                    "revision": st.session_state["map_animation_last_tick"],
+                },
+                key="map_scroll_keeper_restore",
+            )
 
         def pause_map_playback():
             was_playing = st.session_state.get("map_is_playing", False)
