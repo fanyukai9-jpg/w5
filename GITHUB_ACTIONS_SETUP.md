@@ -1,6 +1,6 @@
 # 每小時更新環境部空品資料
 
-GitHub Actions 每小時於第 7 分鐘與第 22 分鐘抓取環境部 AQI 資料，將最新快照放在 `aqi-data` 分支的 `current.json`，並回補歷史快照。`history/` 最多保留 48 小時資料。每次執行也會用目前保留的歷史快照重新產生 `aqi-timeline.mp4`；資料與影片放在 `aqi-data` 分支，`main` 分支保留程式碼與排程設定。
+GitHub Actions 每小時於第 11 分鐘與第 41 分鐘抓取環境部 AQI 資料，將最新快照放在 `aqi-data` 分支的 `current.json`，並回補歷史快照。`history/` 最多保留 48 小時資料。每次執行也會用目前保留的歷史快照重新產生 `aqi-timeline.mp4`；資料與影片放在 `aqi-data` 分支，`main` 分支保留程式碼與排程設定。
 
 ## 設定 API 金鑰
 
@@ -8,7 +8,7 @@ GitHub Actions 每小時於第 7 分鐘與第 22 分鐘抓取環境部 AQI 資�
 
 ## 執行與資料網址
 
-排程設定為每小時第 7 分鐘與第 22 分鐘各觸發一次，第二次檢查可補上環境部稍晚發布的資料。GitHub Actions 可能因服務負載稍有延遲；快照按環境部資料的實際發布整點歸檔。設定好 `MOENV_API_KEY` 後，請到 **Actions → Update hourly AQI snapshot → Run workflow** 手動執行一次建立初始快照與影片；之後會隨排程更新。
+排程設定為每小時第 11 分鐘與第 41 分鐘各觸發一次，第二次檢查可補上環境部稍晚發布的資料。GitHub Actions 可能因服務負載稍有延遲；快照按環境部資料的實際發布整點歸檔。設定好 `MOENV_API_KEY` 後，請到 **Actions → Update hourly AQI snapshot → Run workflow** 手動執行一次建立初始快照與影片；之後會隨排程更新。
 
 最新快照網址：
 
