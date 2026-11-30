@@ -511,6 +511,31 @@ def advice(value: float) -> str:
     return "空氣品質很差，建議留在室內並減少戶外活動。"
 
 
+def render_aqi_legend():
+    """Show the shared AQI color scale for the map and history video."""
+    categories = [
+        ("#00b050", "0–50", "良好"),
+        ("#ffd400", "51–100", "普通"),
+        ("#ff7e00", "101–150", "對敏感族群不健康"),
+        ("#e60000", "151–200", "對所有族群不健康"),
+        ("#8f3f97", "201–300", "非常不健康"),
+        ("#7e0023", ">300", "危害"),
+    ]
+    items = "".join(
+        "<span style='display:inline-flex;align-items:center;gap:.45rem;"
+        "padding:.35rem .55rem;border:1px solid rgba(128,128,128,.25);"
+        "border-radius:8px;font-size:.78rem;line-height:1.25'>"
+        f"<i style='width:12px;height:12px;flex:0 0 12px;border-radius:50%;"
+        f"background:{color};border:1px solid rgba(0,0,0,.18)'></i>"
+        f"<span><b>{range_label}</b> {label}</span></span>"
+        for color, range_label, label in categories
+    )
+    st.html(
+        "<div aria-label='AQI 色階圖例' style='display:flex;flex-wrap:wrap;"
+        f"gap:.4rem;margin:.25rem 0 1rem'>{items}</div>"
+    )
+
+
 def draw_map(
     data: pd.DataFrame,
     metric: str,
@@ -1089,13 +1114,13 @@ county_pick = st.sidebar.multiselect(
     key="county_filter",
 )
 
-if st.session_state.get("map_metric") not in metrics:
-    st.session_state["map_metric"] = metrics[0]
+if st.session_state.get("rank_metric") not in metrics:
+    st.session_state["rank_metric"] = metrics[0]
 metric = st.sidebar.selectbox(
-    "地圖與排名指標",
+    "排名指標",
     metrics,
     format_func=LABELS.get,
-    key="map_metric",
+    key="rank_metric",
 )
 
 if follow_latest:
@@ -1151,7 +1176,7 @@ keep = base["aqi"].ge(aqi_min) & base["status"].isin(status_pick)
 filtered = base[keep]
 snap = filtered[filtered["publishtime"] == t_sel]
 
-low, high = raw[metric].min(), raw[metric].max()
+aqi_low, aqi_high = raw["aqi"].min(), raw["aqi"].max()
 
 
 # ---------- 標題與指標 ----------
@@ -1262,8 +1287,8 @@ st.html(
         <h1>台灣空氣，現在怎麼樣？</h1>
         <p class="aqi-hero__subtitle">查看附近測站 AQI，了解目前空氣狀況，再追蹤近期變化。</p>
         <div class="aqi-hero__meta">
-          <span>{escape(source_note)}　最後成功抓取 {fetched:%Y/%m/%d %H:%M:%S}</span>
-          <span>資料範圍　{times[0]:%m/%d %H:%M}–{times[-1]:%m/%d %H:%M}</span>
+          <span>{escape(source_note)}　抓取時間 {fetched:%Y/%m/%d %H:%M:%S}</span>
+          <span>最新測站發布　{times[-1]:%Y/%m/%d %H:%M}</span>
           <span>目前檢視　{t_sel:%m/%d %H:%M}</span>
           <span>符合條件測站　{len(snap)} / {base[base['publishtime'] == t_sel].shape[0]}{escape(location_scope_note)}</span>
         </div>
@@ -1287,16 +1312,25 @@ prev = (
 
 current_aqi = snap["aqi"].mean()
 worst = snap.loc[snap["aqi"].idxmax()]
+aqi_category = next(
+    (
+        category
+        for limit, category in zip((50, 100, 150, 200, 300), STATUS_ORDER)
+        if current_aqi <= limit
+    ),
+    STATUS_ORDER[-1],
+)
 
 k1, k2, k3, k4 = st.columns(4)
 k1.metric(
-    "平均 AQI",
+    "目前整體 AQI",
     f"{current_aqi:.0f}",
     None if prev is None or pd.isna(prev)
     else f"{current_aqi - prev:+.1f}（較前一小時）",
     delta_color="inverse",
     help="依目前時間與側欄篩選條件計算；變化值是相較前一個資料時段。",
 )
+k1.caption(f"空品狀態：{aqi_category}")
 k2.metric(
     "最高測站 AQI",
     f"{worst['sitename']} {worst['aqi']:.0f}",
@@ -1314,9 +1348,17 @@ k4.metric(
 )
 
 
-tab_map, tab_history_compare, tab_trend, tab_cmp, tab_station, tab_station_time, tab_data = st.tabs(
-    ["現在與附近", "歷史對比", "時間趨勢", "區域比較", "測站分析", "縣市熱圖", "資料下載"]
+tab_map, tab_history, tab_analysis = st.tabs(
+    ["現在與附近", "歷史變化", "進階分析"]
 )
+with tab_history:
+    tab_history_compare, tab_trend, tab_station_time = st.tabs(
+        ["歷史對比", "時間趨勢", "縣市熱圖"]
+    )
+with tab_analysis:
+    tab_cmp, tab_station, tab_data = st.tabs(
+        ["區域比較", "測站分析", "資料下載"]
+    )
 
 
 # ---------- 地圖 ----------
@@ -1384,6 +1426,8 @@ with tab_map:
                 use_container_width=True,
             )
 
+    st.caption("地圖與歷史影片共用 AQI 色階：")
+    render_aqi_legend()
     interactive_map_tab, video_tab = st.tabs(["現在地圖", "歷史影片"])
     with video_tab:
         st.caption(
@@ -1417,7 +1461,7 @@ with tab_map:
         if focused_county:
             st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
         st.caption(
-            f"顯示時間：{t_sel:%Y/%m/%d %H:%M}。顏色代表 {LABELS[metric]}；"
+            f"顯示時間：{t_sel:%Y/%m/%d %H:%M}。顏色與點大小都代表 AQI；"
             "可拖曳平移、滾輪縮放，點縣市聚焦。"
         )
         map_scroll_keeper(data={"mode": "restore", "revision": str(t_sel)}, key="map_scroll_keeper_restore")
@@ -1428,9 +1472,9 @@ with tab_map:
         ]
         draw_map(
             map_data,
-            metric,
-            low,
-            high,
+            "aqi",
+            aqi_low,
+            aqi_high,
             st.empty(),
             zoom=map_zoom,
             center=map_center,
