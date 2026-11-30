@@ -1083,6 +1083,8 @@ with tab_map:
             "無法取得位置。請確認瀏覽器已允許定位，或繼續使用全台測站地圖。"
         )
 
+    nearby_slot = st.container()
+
     map_mode = st.radio(
         "地圖樣式",
         ["測站平面圖", "3D AQI 柱狀圖"],
@@ -1171,31 +1173,33 @@ with tab_map:
     if focused_county:
         map_center, map_zoom = county_view([focused_county])
     if location:
-        lat, lon = location["latitude"], location["longitude"]
-        nearby = nearest_stations(map_data, lat, lon)
-        if nearby.empty:
-            st.info("目前條件下沒有可定位的測站，請調整 AQI 或狀態篩選。")
-        else:
-            st.subheader("📍 你附近的空品測站")
-            st.caption(
-                "依距離列出最近 5 站；附近縣市以粗線標示，其餘縣市和測站仍完整顯示。"
-            )
-            nearby_display = nearby.head(5).copy()
-            nearby_display["距離（公里）"] = nearby_display["距離（公里）"].round(1)
-            st.dataframe(
-                nearby_display[
-                    ["county", "sitename", "距離（公里）", "aqi", "status"]
-                ].rename(
-                    columns={
-                        "county": "縣市",
-                        "sitename": "測站",
-                        "aqi": "AQI",
-                        "status": "狀態",
-                    }
-                ),
-                hide_index=True,
-                use_container_width=True,
-            )
+        with nearby_slot:
+            lat, lon = location["latitude"], location["longitude"]
+            nearby = nearest_stations(map_data, lat, lon)
+
+            if nearby.empty:
+                st.info("目前條件下沒有可定位的測站，請調整 AQI 或狀態篩選。")
+            else:
+                st.subheader("📍 你附近的空品測站")
+                st.caption(
+                    "依距離列出最近 5 站；附近縣市以粗線標示，其餘縣市和測站仍完整顯示。"
+                )
+                nearby_display = nearby.head(5).copy()
+                nearby_display["距離（公里）"] = nearby_display["距離（公里）"].round(1)
+                st.dataframe(
+                    nearby_display[
+                        ["county", "sitename", "距離（公里）", "aqi", "status"]
+                    ].rename(
+                        columns={
+                            "county": "縣市",
+                            "sitename": "測站",
+                            "aqi": "AQI",
+                            "status": "狀態",
+                        }
+                    ),
+                    hide_index=True,
+                    use_container_width=True,
+                )
 
     if focused_county:
         st.info(f"目前聚焦：{focused_county}｜再點一次該縣市可恢復附近區域視野。")
