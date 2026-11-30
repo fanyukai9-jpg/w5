@@ -6,6 +6,7 @@
 import base64
 import gzip
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 import json
 from html import escape
 from math import asin, ceil, cos, log, pi, radians, sin, sqrt, tan
@@ -400,18 +401,52 @@ def load_history(base_url: str):
     for blob in month_blobs:
         if blob is None:
             continue
+        def append_records(records):
+            if records is None or len(records) == 0:
+                return
+            month_frame = clean(
+                records if isinstance(records, pd.DataFrame) else pd.DataFrame.from_records(records)
+            )
+            frames.append(compact_observations(month_frame))
+            del month_frame
+
         try:
-            payload = json.loads(gzip.decompress(blob))
-        except (OSError, ValueError):
+            stream = gzip.GzipFile(fileobj=BytesIO(blob), mode="rb")
+            prefix = stream.read(256)
+            stream.seek(0)
+        except OSError:
             failed_months += 1
             continue
-        records = payload.get("records") if isinstance(payload, dict) else None
-        if not isinstance(records, list) or not records:
-            failed_months += 1
-            continue
-        month_frame = clean(pd.DataFrame.from_records(records))
-        frames.append(compact_observations(month_frame))
-        del records, payload, month_frame
+
+        if b'"records"' in prefix:
+            try:
+                text = gzip.decompress(blob).decode("utf-8")
+                records_start = text.index("[", text.index('"records"')) + 1
+                decoder = json.JSONDecoder()
+                position = records_start
+                batch = []
+                while position < len(text):
+                    while position < len(text) and text[position] in " \r\n\t,":
+                        position += 1
+                    if position >= len(text) or text[position] == "]":
+                        break
+                    record, position = decoder.raw_decode(text, position)
+                    batch.append(record)
+                    if len(batch) == 10000:
+                        append_records(batch)
+                        batch = []
+                append_records(batch)
+                del text, batch
+            except (OSError, ValueError, KeyError):
+                failed_months += 1
+        else:
+            try:
+                for chunk in pd.read_json(stream, lines=True, chunksize=10000):
+                    append_records(chunk)
+            except (ValueError, OSError):
+                failed_months += 1
+            finally:
+                stream.close()
 
     if not frames and failed_months:
         raise RuntimeError(

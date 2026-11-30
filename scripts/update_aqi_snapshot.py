@@ -1,6 +1,7 @@
 """Fetch current MOENV AQI data and maintain six months of history."""
 
 import gzip
+from io import BytesIO
 import json
 import os
 import re
@@ -121,21 +122,39 @@ def shift_month(month, offset):
 
 
 def save_month_archive(path, fetched_at, records):
-    payload = json.dumps(
-        {"fetched_at": fetched_at, "records": records},
-        ensure_ascii=False,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    path.write_bytes(gzip.compress(payload, mtime=0))
+    output = BytesIO()
+    with gzip.GzipFile(fileobj=output, mode="wb", mtime=0) as archive:
+        for record in records:
+            archive.write(json.dumps(
+                record, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8"))
+            archive.write(b"\n")
+    path.write_bytes(output.getvalue())
 
 
 def load_month_archive(path):
     try:
-        payload = json.loads(gzip.decompress(path.read_bytes()))
+        payload = gzip.decompress(path.read_bytes()).decode("utf-8")
     except (OSError, ValueError, gzip.BadGzipFile):
         return []
-    records = payload.get("records") if isinstance(payload, dict) else None
-    return records if isinstance(records, list) else []
+    try:
+        legacy = json.loads(payload)
+        if isinstance(legacy, dict):
+            records = legacy.get("records")
+            return records if isinstance(records, list) else []
+        if isinstance(legacy, list):
+            return legacy
+    except ValueError:
+        pass
+    records = []
+    for line in payload.splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict):
+            records.append(record)
+    return records
 
 
 def record_key(record):
