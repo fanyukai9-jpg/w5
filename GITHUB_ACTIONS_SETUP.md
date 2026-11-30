@@ -1,6 +1,6 @@
 # 每小時更新環境部空品資料
 
-GitHub Actions 每小時抓取一次環境部 AQI 資料，將最新快照放在 `aqi-data` 分支的 `current.json`，並在 `history/` 保留不超過 48 份小時快照。每次更新會以新的分支提交覆蓋舊版分支內容；`main` 分支只保留程式碼與排程設定。
+GitHub Actions 每小時抓取一次環境部 AQI 資料，將最新快照放在 `aqi-data` 分支的 `current.json`，並從環境部歷史資料 API 回補最近 24 個整點快照。`history/` 最多保留 48 小時資料。每次更新會以新的分支提交覆蓋舊版分支內容；`main` 分支只保留程式碼與排程設定。
 
 ## 設定 API 金鑰
 
@@ -14,4 +14,4 @@ GitHub Actions 每小時抓取一次環境部 AQI 資料，將最新快照放在
 
 `https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/current.json`
 
-Streamlit 會從此網址讀取最新快照，並快取 15 分鐘。資料更新排程可能因 GitHub 負載延遲；快照按小時保留，最多留 48 份且移除超過 48 小時的資料。
+Streamlit 會從此網址讀取最新快照，並快取 15 分鐘。資料更新排程可能因 GitHub 負載延遲；每次執行回補最近 24 個整點資料，最多保留 48 份且移除超過 48 小時的資料。
