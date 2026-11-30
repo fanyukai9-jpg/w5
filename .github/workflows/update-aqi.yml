@@ -2,8 +2,8 @@ name: Update hourly AQI snapshot
 
 on:
   schedule:
-    - cron: "0 * * * *"
-    - cron: "15 * * * *"
+    - cron: "7 * * * *"
+    - cron: "22 * * * *"
   workflow_dispatch:
   push:
     branches:
