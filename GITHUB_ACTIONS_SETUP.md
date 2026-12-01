@@ -18,7 +18,7 @@ GitHub Actions 每小時於第 11 分鐘與第 41 分鐘抓取環境部 AQI 資�
 
 `https://raw.githubusercontent.com/fanyukai9-jpg/w5/aqi-data/recent.json`
 
-Streamlit 會以 GitHub 快照為主，並快取 5 分鐘；若快照缺少台灣當前小時資料，才向環境部即時 API 備援。互動式影片播放器讀取已生成的 MP4，提供播放、暫停、時間軸與下載。
+Streamlit 會先向環境部即時 API 讀取資料；未設定 API 金鑰或 API 請求失敗時，改讀 GitHub 快照作為備援，快照快取 5 分鐘。`recent.json` 也會補充最近 24 小時的觀測資料。互動式影片播放器讀取已生成的 MP4，提供播放、暫停、時間軸與下載。
 
 影片網址：
 
