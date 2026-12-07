@@ -446,10 +446,9 @@ def show_map(data, location=None):
         if hi is not None: data = data[data.aqi.le(hi)]
     focus = st.session_state.get("map_focus_county")
     center, zoom = county_view([focus]) if focus else ((23.7,121.0),6.4)
-    reset_col, hint_col = st.columns([1, 3])
-    if reset_col.button("恢復全台視野",key="map_reset"):
+    st.caption("點選縣市可聚焦；再點一次或按按鈕回全台。側欄縣市用於篩選。")
+    if st.button("恢復全台視野",key="map_reset"):
         st.session_state["map_focus_county"] = None
         st.rerun()
-    hint_col.caption("點選地圖縣市可聚焦；側欄「縣市」可篩選資料。按左側按鈕回到全台視野。")
     if data.empty and not location: return st.info("沒有符合條件的測站。")
     draw_map(data,"aqi",0,300,st.empty(),center=center,zoom=zoom,focused_county=focus,location=location)
