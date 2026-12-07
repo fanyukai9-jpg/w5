@@ -179,7 +179,6 @@ if page in TIME_PAGES and len(times) > 1:
 
 # ---------- 主頁面 ----------
 st.title(PAGE_TITLES[page])
-st.caption("功能介紹（待補充）")
 st.caption(f"資料來源：{source}｜最新觀測：{recent.publishtime.max()}" + (f"｜抓取時間：{fetched:%Y/%m/%d %H:%M}" if fetched else ""))
 for error in errors: st.warning(error)
 if source.startswith(("本地備援", "沿用")): st.warning("目前顯示備援資料，並非即時觀測。")
