@@ -1,6 +1,6 @@
 import pandas as pd
 import streamlit as st
-import requests, gzip, json, os
+import requests, gzip, json, os, threading, time
 from io import BytesIO
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -311,9 +311,31 @@ def load_current_data():
     data = load_history_data(HISTORY_DATA_PATH.stat().st_mtime_ns)
     return data[data.publishtime == data.publishtime.max()].copy()
 
-def clear_remote_cache():
-    for fn in (load_live, load_snapshot, load_history_month):
-        fn.clear()
+REFRESH_COOLDOWN_SECONDS = 300
+
+
+@st.cache_resource
+def _refresh_gate():
+    """全站共用的冷卻狀態（cache_resource 會被所有使用者共用）。"""
+    return {"last": 0.0, "lock": threading.Lock()}
+
+
+def clear_remote_cache() -> bool:
+    """手動更新：全站每 5 分鐘最多清一次即時資料快取。
+
+    st.cache_data 是所有訪客共用的，若不限制，任何人都能一直清快取，
+    讓伺服器反覆打環境部 API（消耗金鑰額度）並重新下載歷史資料。
+    歷史月份快取本身有 ttl，這裡不清。
+    """
+    gate = _refresh_gate()
+    with gate["lock"]:
+        now = time.monotonic()
+        if gate["last"] and now - gate["last"] < REFRESH_COOLDOWN_SECONDS:
+            return False
+        gate["last"] = now
+    load_live.clear()
+    load_snapshot.clear()
+    return True
 
 def load_recent_data():
     key = secret_key() or os.getenv("MOENV_API_KEY", "")

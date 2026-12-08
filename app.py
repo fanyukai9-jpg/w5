@@ -30,7 +30,8 @@ with st.sidebar:
 with st.sidebar.expander("資料更新", expanded=False):
     refresh_mode = st.radio("更新頻率", ["每 15 分鐘更新", "手動更新"])
     if st.button("立即更新資料"):
-        clear_remote_cache()
+        if not clear_remote_cache():
+            st.info("5 分鐘內已有人更新過資料，請稍後再試。")
 if refresh_mode == "每 15 分鐘更新":
     st_autorefresh(interval=900000, key="aqi_refresh")
 recent, fetched, source, errors = load_recent_data()
